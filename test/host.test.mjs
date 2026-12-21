@@ -1,7 +1,7 @@
 // The Host route: first-run defaults, saving, conflicts, validation, and hand-edited files.
 // Run: node --test test/
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -107,6 +107,34 @@ test('a hand-edited file is read, and a broken one is reported but never overwri
   const [refused] = await post({ revision: 'whatever', actions: [{ text: 'a' }] })
   assert.equal(refused, 400)
   assert.equal(await readFile(file, 'utf8'), '{ broken')
+})
+
+test('a POST that is not JSON is refused before it is read', async () => {
+  const response = await route.fetch(new Request(url(), { method: 'POST', body: JSON.stringify({ revision: 'x', actions: [] }), headers: { 'content-type': 'text/plain' } }))
+  assert.equal(response.status, 415)
+  assert.equal((await response.json()).code, 'unsupported')
+})
+
+test('a file saved with a byte-order mark is read', async () => {
+  await writeFile(file, `\uFEFF${JSON.stringify({ version: 1, actions: [{ text: 'bom' }] })}`)
+  const [status, body] = await get()
+  assert.equal(status, 200)
+  assert.equal(body.actions[0].text, 'bom')
+})
+
+test('a symlinked list is written through to its target and stays a link', async () => {
+  const elsewhere = join(home, 'dotfiles-actions.json')
+  await writeFile(elsewhere, JSON.stringify([{ text: 'linked' }]))
+  await rm(file, { force: true })
+  await symlink(elsewhere, file)
+  const [, current] = await get()
+  assert.equal(current.actions[0].text, 'linked')
+  const [status] = await post({ revision: current.revision, actions: [{ text: 'saved through the link' }] })
+  assert.equal(status, 200)
+  assert.ok((await lstat(file)).isSymbolicLink(), 'the link is kept')
+  assert.match(await readFile(elsewhere, 'utf8'), /saved through the link/)
+  await rm(file, { force: true })
+  await rm(elsewhere, { force: true })
 })
 
 test('saves leave no temporary files behind', async () => {

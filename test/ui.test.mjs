@@ -104,7 +104,6 @@ const focused = () => evaluate(`(() => { const a = document.activeElement; retur
 async function open(scenario = 'manage') {
   await send('Page.navigate', { url: `file://${work}/harness.html?s=${scenario}&lang=zh` })
   await until(exists('.dsh-qa-btn'), 'the button')
-  await evaluate(`delete window.__noAfter`)
 }
 
 before(async () => {
@@ -160,7 +159,7 @@ test('the menu opens from the button and every row fits inside it', { skip }, as
   await fresh()
   await click('.dsh-qa-btn')
   await until(exists('.dsh-qa-menu'))
-  await until(`getComputedStyle(document.querySelector('.dsh-qa-menu').parentElement === document.body ? document.querySelector('.dsh-qa-menu') : document.querySelector('.dsh-qa-menu')).opacity === '1'`, 'menu placed')
+  await until(`getComputedStyle(document.querySelector('.dsh-qa-menu')).opacity === '1'`, 'menu placed')
   const overflow = await evaluate(`(() => {
     const menu = document.querySelector('.dsh-qa-menu').getBoundingClientRect()
     const bad = []
@@ -241,6 +240,73 @@ test('a busy composer refuses and says why', { skip }, async () => {
   assert.deepEqual(await calls(), [])
 })
 
+test('a resting pointer never turns typing into a sent message', { skip }, async () => {
+  await fresh()
+  await click('#editor')
+  await typeText('abc')
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  const box = await evaluate(`(() => { const r = document.querySelectorAll('.dsh-qa-item')[0].getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 } })()`)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y })
+  await sleep(60)
+  assert.match(await activeRow(), /继续/, 'the pointer highlights the row')
+  await press(' ')
+  assert.deepEqual(await calls(), [], 'Space under a resting pointer runs nothing')
+  assert.equal(await evaluate(exists('.dsh-qa-menu')), false, 'typing closes the menu')
+})
+
+test('Shift+Return and other typing go to the editor; a held Return runs once', { skip }, async () => {
+  await fresh()
+  await click('#editor')
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  await press('Enter', 8) // Shift
+  assert.deepEqual(await calls(), [])
+  assert.equal(await evaluate(exists('.dsh-qa-menu')), false, 'Shift+Return closes the menu and stays a new line')
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  await press('x')
+  assert.equal(await evaluate(exists('.dsh-qa-menu')), false, 'a letter closes the menu')
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  await press('ArrowDown')
+  const base = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, text: '\r', autoRepeat: true })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base })
+  await sleep(80)
+  assert.deepEqual(await calls(), [], 'a repeated Return runs nothing')
+})
+
+test('keys pressed while focus is outside this composer are left alone', { skip }, async () => {
+  await fresh()
+  await click('#editor')
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  await evaluate(`(() => { const i = document.createElement('input'); i.id = 'other'; document.body.append(i); i.focus() })()`)
+  await sleep(60)
+  assert.equal(await evaluate(exists('.dsh-qa-menu')), false, 'focus leaving the composer closes the menu')
+  await press('1')
+  assert.deepEqual(await calls(), [])
+  assert.equal(await evaluate(`document.getElementById('other').value`), '1', 'the other field got the key')
+})
+
+test('a save over a list changed elsewhere is refused once, then replaces it', { skip }, async () => {
+  await fresh()
+  await openManage()
+  await click('.dsh-qa-input')
+  await typeText('!')
+  await evaluate(`window.__changeElsewhere([{ id: 'x', name: '别处', text: 'elsewhere', mode: 'send' }])`)
+  // Another composer reading the list must not make the stale rows look current.
+  await evaluate(`fetch('api/local-quick-actions/actions')`)
+  await click('.dsh-qa-foot .dsh-qa-act[data-variant=primary]')
+  await until(`/别处改过/.test(document.querySelector('.dsh-qa-foot-note')?.textContent ?? '')`, 'the conflict notice')
+  assert.ok(await evaluate(exists('.dsh-qa-dialog')), 'the dialog stays open')
+  await click('.dsh-qa-foot .dsh-qa-act[data-variant=primary]')
+  await until(`!document.querySelector('.dsh-qa-dialog')`, 'the second save goes through')
+  const saved = await evaluate(`fetch('api/local-quick-actions/actions').then(r => r.json()).then(b => b.actions[0].name)`)
+  assert.equal(saved, '继续!')
+})
+
 async function openManage() {
   await click('.dsh-qa-btn')
   await until(exists('.dsh-qa-menu'))
@@ -274,6 +340,9 @@ test('× and Escape on a changed dialog ask first; Keep editing keeps the change
   await until(`document.querySelectorAll('.dsh-qa-dialog').length === 2`, 'Cancel asks too')
   await click('.dsh-qa-modal[data-level=top] .dsh-qa-act[data-variant=primary]')
   await until(`!document.querySelector('.dsh-qa-dialog')`, 'Discard closes everything')
+  assert.equal(await focused(), 'editor', 'the keyboard goes back to the composer')
+  const saved = await evaluate(`fetch('api/local-quick-actions/actions').then(r => r.json()).then(b => b.actions[0].name)`)
+  assert.equal(saved, '继续', 'the discarded change was not saved')
 })
 
 test('add, reorder, delete and save; ⌘↵ saves too', { skip }, async () => {
@@ -285,13 +354,7 @@ test('add, reorder, delete and save; ⌘↵ saves too', { skip }, async () => {
   await until(`document.querySelectorAll('.dsh-qa-card').length === ${String(before + 1)}`, 'a new row')
   assert.equal(await evaluate(`document.activeElement === document.querySelectorAll('.dsh-qa-input')[${String(before)}]`), true, 'the new name field has focus')
   await typeText('新的')
-  await press('Tab')
-  await press('Tab')
-  await press('Tab')
-  await press('Tab')
-  await press('Tab')
-  await press('Tab')
-  await evaluate(`document.querySelectorAll('.dsh-qa-textarea')[${String(before)}].focus()`)
+  await click(`.dsh-qa-card:nth-of-type(${String(before + 1)}) .dsh-qa-textarea`)
   await typeText('/new-command')
   await evaluate(`document.querySelectorAll('.dsh-qa-card')[0].querySelector('[data-move=down]').click()`)
   await sleep(80)

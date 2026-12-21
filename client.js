@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
       dialogTitle: '管理快捷操作',
       dialogHint: '「发送」点了直接发出，输入框里已有的文字和附件会一起发；「填入」只放进输入框，改好再发。菜单里按 1–9 直接选前 9 个。',
       namePlaceholder: '名称',
-      textPlaceholder: '要发送或填入的内容：一段提示词，或 /cl-review 这样的指令',
+      textPlaceholder: '要发送或填入的内容：一段提示词，或 /review 这样的指令',
       nameLabel: '第 {n} 个的名称',
       textLabel: '第 {n} 个的内容',
       modeLabel: '点击后',
@@ -72,7 +72,7 @@ window.__ModuleLoader__.load({
       dialogTitle: 'Manage quick actions',
       dialogHint: 'Send posts it at once, together with any text and attachments already in the composer. Insert only puts it in the composer for you to edit and send. In the menu, press 1–9 to pick one of the first nine.',
       namePlaceholder: 'Name',
-      textPlaceholder: 'What to send or insert: a prompt, or a command such as /cl-review',
+      textPlaceholder: 'What to send or insert: a prompt, or a command such as /review',
       nameLabel: 'Name of action {n}',
       textLabel: 'Content of action {n}',
       modeLabel: 'On click',
@@ -117,7 +117,8 @@ window.__ModuleLoader__.load({
 .dsh-qa-menu-head{flex:none;padding:5px 8px 3px;font-size:11px;line-height:16px;font-weight:500;color:var(--dsw-alias-label-tertiary)}
 .dsh-qa-menu-list{display:flex;flex-direction:column;min-height:0;max-height:420px;overflow-y:auto;overscroll-behavior:contain}
 .dsh-qa-menu-foot{flex:none;display:flex;flex-direction:column;margin-top:3px;padding-top:3px;border-top:.5px solid var(--dsw-alias-border-l2)}
-.dsh-qa-menu-note{padding:6px 8px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+.dsh-qa-menu-note{padding:6px 8px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
+.dsh-qa-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .dsh-qa-menu-note[data-level=error]{color:var(--dsw-alias-state-error-primary)}
 .dsh-qa-item{display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:34px;padding:6px 8px;border:none;border-radius:var(--dsw-radius-md);background:transparent;text-align:left;cursor:pointer}
 .dsh-qa-item[data-active]{background:var(--dsw-alias-interactive-bg-hover)}
@@ -260,13 +261,16 @@ window.__ModuleLoader__.load({
         })()
         return store.pending
       },
-      /** @returns {ok:true} | {ok:false, conflict:true} | {ok:false, message} */
-      async save(actions) {
+      /**
+       * @param revision - the revision the edited list was based on; the Host refuses a save over a newer one.
+       * @returns {ok:true} | {ok:false, conflict:true} | {ok:false, message}
+       */
+      async save(actions, revision) {
         const response = await fetch(ROUTE, {
           method: 'POST',
           cache: 'no-store',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ revision: store.state.revision, actions }),
+          body: JSON.stringify({ revision, actions }),
         })
         const body = await response.json().catch(() => ({}))
         if (response.ok && Array.isArray(body.actions)) { store.accept(body); return { ok: true } }
@@ -514,6 +518,9 @@ window.__ModuleLoader__.load({
       const [invalidKey, setInvalidKey] = useState(null)
       const [confirming, setConfirming] = useState(false)
       const [focusTick, setFocusTick] = useState(0)
+      // The list the rows were filled from; a later read (another composer, a reload) must not make
+      // a save of these rows look current.
+      const [baseRevision, setBaseRevision] = useState(() => (ready ? data.revision : undefined))
       const bodyRef = useRef(null)
       const focusTarget = useRef(null)
       const mounted = useRef(true)
@@ -528,6 +535,7 @@ window.__ModuleLoader__.load({
         const next = data.actions.map(toRow)
         setRows(next)
         setBaseline(comparable(next))
+        setBaseRevision(data.revision)
       }, [data.revision, data.status, touched]) // eslint-disable-line react-hooks/exhaustive-deps
 
       const dirty = comparable(rows) !== baseline
@@ -611,16 +619,18 @@ window.__ModuleLoader__.load({
         setSaving(true)
         setError(null)
         try {
-          const result = await store.save(actions)
+          const result = await store.save(actions, baseRevision)
           if (!mounted.current) return
           if (result.ok) { onClose(); return }
+          // As the notice says, the next Save replaces what changed elsewhere.
+          if (result.conflict) setBaseRevision(store.snapshot().revision)
           setError(result.conflict ? t('conflict') : t('saveFailed', { message: result.message }))
         } catch (failure) {
           if (mounted.current) setError(t('saveFailed', { message: errorText(failure) }))
         } finally {
           if (mounted.current) setSaving(false)
         }
-      }, [rows, saving, dirty, onClose, t])
+      }, [rows, saving, dirty, baseRevision, onClose, t])
 
       const onKeyDown = (event) => {
         if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
@@ -633,6 +643,13 @@ window.__ModuleLoader__.load({
         type: 'button', className: 'dsh-qa-icon', 'aria-label': label, title: label, disabled, onClick, ...extra,
       }, h(Glyph, { name }))
 
+      const retry = () => { void store.load() }
+      const loadError = rows.length > 0 && data.status === 'error'
+        ? h('div', { className: 'dsh-qa-state', 'data-level': 'error', role: 'alert' },
+          h(Glyph, { name: 'error', size: 16 }),
+          h('span', null, t('loadFailed', { message: data.error ?? '' })),
+          h('button', { type: 'button', className: 'dsh-qa-act', 'data-variant': 'small', onClick: retry }, t('retry')))
+        : null
       let content
       if (rows.length === 0 && data.status === 'error') {
         content = h('div', { className: 'dsh-qa-state', 'data-level': 'error', role: 'alert' },
@@ -682,12 +699,13 @@ window.__ModuleLoader__.load({
             h('p', { id: descId, className: 'dsh-qa-desc' }, t('dialogHint'))),
           h('button', { type: 'button', className: 'dsh-qa-close', 'aria-label': t('close'), title: t('close'), onClick: requestClose }, h(Glyph, { name: 'close' }))),
         h('div', { ref: bodyRef, className: 'dsh-qa-body' },
+          loadError,
           content,
           (ready || rows.length > 0) && h('button', { type: 'button', className: 'dsh-qa-add', disabled: saving, onClick: add },
             h(Glyph, { name: 'plus' }), t('add'))),
         h('div', { className: 'dsh-qa-foot' },
           error !== null
-            ? h('span', { className: 'dsh-qa-foot-note', 'data-level': 'error', role: 'alert' }, error)
+            ? h('span', { className: 'dsh-qa-foot-note', 'data-level': 'error', role: 'alert', title: error }, error)
             : h('span', { className: 'dsh-qa-foot-note' }, data.path === '' ? null : h(PathLabel, { prefix: t('shared'), path: data.path })),
           h('button', { type: 'button', className: 'dsh-qa-act', disabled: saving, onClick: requestClose }, t('cancel')),
           h('button', {
@@ -698,12 +716,33 @@ window.__ModuleLoader__.load({
         confirming && h(DiscardDialog, { t, onKeep: () => { setConfirming(false) }, onDiscard: onClose }))
     }
 
+    /** The plugin's Client context, set in apply; the host's Session input facade is reached through it. */
+    const runtime = { ctx: undefined }
+
     /**
-     * The composer's editor, focused with the caret it last held. A bare DOM focus on the
-     * contenteditable would put the caret at the start of the draft; Lexical's own focus restores
-     * its stored selection, as the host's composer does.
+     * The host's input facade of one Session (`conversation.input.for(scope)`), as the host's own
+     * command menu and change-request panel use it, or undefined where it is not available.
      */
-    function focusComposer(anchor) {
+    function sessionInput(sessionId) {
+      try {
+        const scope = runtime.ctx?.get?.('sessions')?.scope(sessionId)
+        const input = scope?.get('conversation')?.input.for(scope)
+        return input !== undefined && typeof input.focus === 'function' ? input : undefined
+      } catch {
+        return undefined
+      }
+    }
+
+    /**
+     * The composer's editor, focused with the caret it last held. The host's facade restores the
+     * stored selection first; without it, Lexical's own focus is used. A bare DOM focus on the
+     * contenteditable would put the caret at the start of the draft, so it is the last resort.
+     */
+    function focusComposer(sessionId, anchor) {
+      const input = sessionInput(sessionId)
+      if (input !== undefined) {
+        try { input.focus(); return true } catch { /* falls back below */ }
+      }
       const card = anchor?.closest('[data-composer-card]')
       const root = card?.querySelector('[data-composer-input]') ?? card?.querySelector('[contenteditable="true"]')
       if (!(root instanceof HTMLElement)) return false
@@ -715,11 +754,10 @@ window.__ModuleLoader__.load({
       return true
     }
 
-    function QuickActionsButton({ t, useInput, useSession, inputActions }) {
+    function QuickActionsButton({ t, sessionId, useInput, useSession, inputActions }) {
       const data = useSyncExternalStore(store.subscribe, store.snapshot)
       const phase = useInput(state => state.phase)
       const draftEmpty = useInput(state => state.draft.trim() === '' && state.occurrences.length === 0)
-      const hasAttachments = useInput(state => (state.attachmentIds?.length ?? 0) > 0)
       const subagentMode = useSession(s => (s.subagent == null ? 'none' : (s.subagent.address?.mode ?? 'none')))
       const removed = useSession(s => s.removed) === true
       const hidden = removed || (subagentMode !== 'none' && subagentMode !== 'continuable')
@@ -734,6 +772,8 @@ window.__ModuleLoader__.load({
       const menuRef = useRef(null)
       const noticeRef = useRef(null)
       const openedByKeyboard = useRef(false)
+      /** What last moved the highlight: 'key', 'pointer' or 'none'. */
+      const activeSource = useRef('none')
       const menuId = useId()
       const actions = data.actions
       // Action rows first, then "Manage…".
@@ -741,11 +781,14 @@ window.__ModuleLoader__.load({
 
       /**
        * Why the composer cannot take an action now, or null. A block (no workspace, an access
-       * prompt…) leaves the editor without contenteditable, which is the one state this slot can see.
+       * prompt…) is read from the host's input facade, else from the editor losing contenteditable.
        */
       const refusal = () => {
         if (phase === 'claimed') return 'claimed'
         if (phase !== 'plain') return 'busy'
+        // The facade answers false while a composer block is set (no workspace, an access prompt…).
+        const input = sessionInput(sessionId)
+        if (input !== undefined && typeof input.canInsertReferences === 'function' && !input.canInsertReferences()) return 'blocked'
         const root = buttonRef.current?.closest('[data-composer-card]')?.querySelector('[data-composer-input]')
         if (root instanceof HTMLElement && !root.isContentEditable) return 'blocked'
         return null
@@ -774,8 +817,8 @@ window.__ModuleLoader__.load({
       }, [notice])
 
       const focusEditor = useCallback(() => {
-        if (!focusComposer(buttonRef.current)) buttonRef.current?.focus({ preventScroll: true })
-      }, [])
+        if (!focusComposer(sessionId, buttonRef.current)) buttonRef.current?.focus({ preventScroll: true })
+      }, [sessionId])
 
       /** Close the menu; from the keyboard, focus goes back to the button, else to the editor. */
       const closeMenu = useCallback((refocus) => {
@@ -805,7 +848,7 @@ window.__ModuleLoader__.load({
         if (replace) {
           inputActions.setDraft(text)
         } else {
-          // What the user already typed goes after the action: "/cl-mp only the live repo".
+          // What the user already typed goes after the action: "/review focus on retry.go".
           const joiner = /^\/\S+$/u.test(text) ? ' ' : '\n\n'
           const { draftRev } = inputActions.captureInsertion()
           if (!inputActions.insertText(text + joiner, { start: 0, end: 0, draftRev })) {
@@ -829,51 +872,76 @@ window.__ModuleLoader__.load({
         else if (actions[index] !== undefined) run(actions[index])
       }
 
-      // The open menu holds the keyboard on window capture, so neither the editor nor the host's
-      // shortcuts see these keys. Focus stays where it was (the editor keeps its caret); the
-      // highlighted row is state, announced through aria-activedescendant.
+      /** Whether `node` is in this composer, its button or its menu: where the menu's keys belong. */
+      const ownsFocus = (node) => {
+        if (!(node instanceof Node) || node === document.body) return true
+        return menuRef.current?.contains(node) === true || buttonRef.current?.contains(node) === true
+          || buttonRef.current?.closest('[data-composer-card]')?.contains(node) === true
+      }
+
+      // The open menu reads keys on window capture, before the editor and the host's shortcuts,
+      // but only while the keyboard is in this composer. Focus stays where it was (the editor keeps
+      // its caret); the highlighted row is state, read out through a live region.
       const keys = useRef(null)
       keys.current = (event) => {
         if (event.isComposing || event.keyCode === 229) return
+        if (!ownsFocus(document.activeElement)) { setMenuOpen(false); return }
         const handled = () => { event.preventDefault(); event.stopPropagation() }
         const plain = !event.metaKey && !event.ctrlKey && !event.altKey
         if (event.key === 'Escape') { handled(); closeMenu(true); return }
         if (event.key === 'Tab') { handled(); closeMenu(true); return }
         if (!plain) return
-        if (event.key === 'ArrowDown') { handled(); setActive(i => (i < 0 ? 0 : (i + 1) % rowCount)); return }
-        if (event.key === 'ArrowUp') { handled(); setActive(i => (i <= 0 ? rowCount - 1 : i - 1)); return }
-        if (event.key === 'Home' || event.key === 'PageUp') { handled(); setActive(0); return }
-        if (event.key === 'End' || event.key === 'PageDown') { handled(); setActive(rowCount - 1); return }
+        const byKey = (next) => { activeSource.current = 'key'; setActive(next) }
+        if (event.key === 'ArrowDown') { handled(); byKey(i => (i < 0 ? 0 : (i + 1) % rowCount)); return }
+        if (event.key === 'ArrowUp') { handled(); byKey(i => (i <= 0 ? rowCount - 1 : i - 1)); return }
+        if (event.key === 'Home' || event.key === 'PageUp') { handled(); byKey(0); return }
+        if (event.key === 'End' || event.key === 'PageDown') { handled(); byKey(rowCount - 1); return }
+        // Shift+Return is a new line in the draft: the menu steps aside and the editor gets it.
+        if (event.key === 'Enter' && event.shiftKey) { setMenuOpen(false); return }
         if (event.key === 'Enter' || event.key === ' ') {
-          // No row picked yet: Space still types into the editor, and Return only closes the menu,
-          // so it never sends the draft by surprise.
-          if (active < 0) {
-            if (event.key === 'Enter') { handled(); closeMenu(true) }
+          // Return runs the highlighted row; Space only a row the arrow keys reached, so a row under
+          // a resting pointer never turns a typed space into a sent message.
+          const row = event.key === 'Enter' || activeSource.current === 'key' ? active : -1
+          if (row < 0) {
+            // Return with nothing picked only closes the menu, so it never sends the draft by surprise.
+            if (event.key === 'Enter') { handled(); closeMenu(true) } else setMenuOpen(false)
             return
           }
           handled()
-          choose(active)
+          // A held key repeats; only the first press runs anything.
+          if (!event.repeat) choose(row)
           return
         }
-        if (/^[1-9]$/u.test(event.key)) {
-          const index = Number(event.key) - 1
-          if (index < actions.length) { handled(); choose(index) }
+        if (/^[1-9]$/u.test(event.key) && !event.shiftKey && Number(event.key) <= actions.length) {
+          handled()
+          if (!event.repeat) choose(Number(event.key) - 1)
+          return
         }
+        // Anything else is typing: it goes to the editor and the menu steps aside.
+        if (event.key.length === 1) setMenuOpen(false)
       }
       useEffect(() => {
         if (!menuOpen || hidden) return undefined
+        // Opened with the pointer while the keyboard was elsewhere: it moves to this composer, the
+        // menu's target, so typed digits and arrows reach the menu.
+        const now = document.activeElement
+        if (!openedByKeyboard.current && (now === null || now === document.body || !ownsFocus(now))) focusEditor()
         const onKey = (event) => { keys.current?.(event) }
         const onPointer = (event) => {
           if (menuRef.current?.contains(event.target) || buttonRef.current?.contains(event.target)) return
           setMenuOpen(false)
         }
+        // The keyboard moving out of this composer (a shortcut, another panel) closes the menu.
+        const onFocusIn = (event) => { if (!ownsFocus(event.target)) setMenuOpen(false) }
         window.addEventListener('keydown', onKey, true)
         document.addEventListener('pointerdown', onPointer, true)
+        document.addEventListener('focusin', onFocusIn, true)
         return () => {
           window.removeEventListener('keydown', onKey, true)
           document.removeEventListener('pointerdown', onPointer, true)
+          document.removeEventListener('focusin', onFocusIn, true)
         }
-      }, [menuOpen, hidden])
+      }, [menuOpen, hidden, focusEditor]) // eslint-disable-line react-hooks/exhaustive-deps
       // Keep the keyboard row in view in a long list.
       useLayoutEffect(() => {
         if (!menuOpen || active < 0) return
@@ -889,13 +957,23 @@ window.__ModuleLoader__.load({
         id: rowId(index), 'data-row': index, type: 'button', role: 'menuitem', tabIndex: -1, className: 'dsh-qa-item',
         'aria-disabled': disabled ? true : undefined, 'data-active': active === index ? '' : undefined,
         onMouseDown: keepFocus, onClick,
-        onPointerMove: (event) => { if (event.pointerType !== 'touch' && active !== index) setActive(index) },
+        onPointerMove: (event) => {
+          if (event.pointerType === 'touch' || active === index) return
+          activeSource.current = 'pointer'
+          setActive(index)
+        },
         onPointerLeave: (event) => { if (event.pointerType !== 'touch') setActive(i => (i === index ? -1 : i)) },
       })
 
+      // A list that cannot be read is reported even while the last good one stays on screen.
       let status = null
-      if (data.status === 'error' && actions.length === 0) status = h('div', { className: 'dsh-qa-menu-note', 'data-level': 'error', role: 'alert' }, t('loadFailed', { message: data.error ?? '' }))
+      if (data.status === 'error') status = h('div', { className: 'dsh-qa-menu-note', 'data-level': 'error', role: 'alert' }, t('loadFailed', { message: data.error ?? '' }))
       else if (actions.length === 0) status = h('div', { className: 'dsh-qa-menu-note' }, data.status === 'ready' ? t('empty') : t('loading'))
+
+      // Screen readers hear the row the arrow keys reach; focus itself stays in the editor.
+      const spoken = activeSource.current !== 'key' || active < 0 ? ''
+        : active === actions.length ? t('manage')
+          : (actions[active]?.name || firstLine(actions[active]?.text ?? ''))
 
       const menu = menuOpen && h(Popover, {
         anchor: buttonRef, nodeRef: menuRef, className: 'dsh-qa-menu',
@@ -919,6 +997,7 @@ window.__ModuleLoader__.load({
             index < 9 ? h('span', { className: 'dsh-qa-key', 'aria-hidden': true }, String(index + 1)) : null)
         })),
       !usable && actions.length > 0 ? h('div', { className: 'dsh-qa-menu-note' }, t(phase === 'claimed' ? 'claimed' : 'busy')) : null,
+      h('span', { className: 'dsh-qa-hidden', role: 'status', 'aria-live': 'polite' }, spoken),
       h('div', { className: 'dsh-qa-menu-foot' },
         h('button', rowProps(actions.length, openManage, false),
           h('span', { className: 'dsh-qa-item-icon' }, h(Glyph, { name: 'manage' })),
@@ -933,7 +1012,6 @@ window.__ModuleLoader__.load({
           'aria-haspopup': 'menu',
           'aria-expanded': menuOpen,
           'aria-controls': menuOpen ? menuId : undefined,
-          'data-attachments': hasAttachments ? '' : undefined,
           onMouseDown: keepFocus,
           onClick: (event) => {
             setHover(false)
@@ -941,6 +1019,7 @@ window.__ModuleLoader__.load({
             setNotice(null)
             // A click from Return or Space has no pointer position; it starts on the first row.
             openedByKeyboard.current = event.detail === 0
+            activeSource.current = openedByKeyboard.current ? 'key' : 'none'
             setActive(openedByKeyboard.current ? 0 : -1)
             setMenuOpen(true)
           },
@@ -948,6 +1027,7 @@ window.__ModuleLoader__.load({
             if (menuOpen || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
             event.preventDefault()
             openedByKeyboard.current = true
+            activeSource.current = 'key'
             setActive(event.key === 'ArrowUp' ? rowCount - 1 : 0)
             setMenuOpen(true)
           },
@@ -968,6 +1048,10 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
+        ctx.effect(() => {
+          runtime.ctx = ctx
+          return () => { if (runtime.ctx === ctx) runtime.ctx = undefined }
+        }, 'quick-actions: context')
         ctx.effect(() => ctx.locale.register(NS, 'zh', zh), 'quick-actions: zh dictionary')
         ctx.effect(() => ctx.locale.register(NS, 'en', en), 'quick-actions: en dictionary')
         ctx.effect(() => {

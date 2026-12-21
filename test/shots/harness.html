@@ -72,11 +72,18 @@
     if (!String(url).endsWith('api/local-quick-actions/actions')) return new Response('{}', { status: 404 })
     if ((init.method ?? 'GET') === 'POST') {
       const body = JSON.parse(init.body)
+      // As index.js: a save based on an older list is refused with the current one.
+      if (body.revision !== state.revision) {
+        return new Response(JSON.stringify({ code: 'conflict', ...state, path: '~/.dsh/storages/quick-actions/actions.json' }), { status: 409, headers: { 'content-type': 'application/json' } })
+      }
       state.actions = body.actions.map((a, i) => ({ id: a.id ?? `n${i}`, ...a }))
       state.revision = `r${Date.now()}`
     }
     return new Response(JSON.stringify({ ...state, path: '~/.dsh/storages/quick-actions/actions.json' }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
+
+  // Lets test/ui.test.mjs change the list the way another window would.
+  window.__changeElsewhere = (actions) => { state.actions = actions; state.revision = `r-else-${Date.now()}` }
 
   // Minimal stand-ins for the DSH Client: module loader, locale, slots, input and session hooks.
   let plugin

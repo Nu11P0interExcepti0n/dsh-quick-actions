@@ -5,17 +5,18 @@
  * Routes (inside Connection's authentication fence, owner only):
  *   GET  /api/local-quick-actions/actions
  *        200 {revision, actions, path} | 400 {code:'invalid', message} | 500 {code:'failed', message}
- *   POST /api/local-quick-actions/actions   body {revision, actions}
- *        200 {revision, actions, path} | 400 {code:'invalid', message}
+ *   POST /api/local-quick-actions/actions   body {revision, actions}, content-type application/json
+ *        200 {revision, actions, path} | 400 {code:'invalid', message} | 415 {code:'unsupported'}
  *        409 {code:'conflict', revision, actions, path} when the file changed since `revision`
  *
- * `revision` is a hash of the file's bytes, so a hand edit also counts as a change.
- * A file that cannot be parsed is reported and never overwritten.
+ * `revision` is a hash of the file's text, so a hand edit also counts as a change.
+ * A file that cannot be parsed is reported and never overwritten. A symlinked file is written
+ * through to its target, and every save reaches the disk before it replaces the old file.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 export const inject = ['connection']
 
@@ -87,15 +88,35 @@ export function apply(ctx) {
     return run
   }
 
-  /** Written to a new file and renamed into place, so a reader never sees half a file. */
+  /** Where a save lands: the file itself, or the target of a symlink put in its place. */
+  async function target() {
+    try {
+      return await realpath(file)
+    } catch (error) {
+      if (error?.code === 'ENOENT') return file
+      throw error
+    }
+  }
+
+  /**
+   * Written to a new file next to the target, flushed to disk, then renamed into place, so a
+   * reader never sees half a file and a power loss never leaves an empty one.
+   */
   async function save(actions) {
     await mkdir(dir, { recursive: true })
+    const destination = await target()
     const raw = `${JSON.stringify({ version: 1, actions }, null, 2)}\n`
-    const staging = join(dir, `actions.${String(process.pid)}.${randomUUID()}.tmp`)
+    const staging = join(dirname(destination), `.actions.${String(process.pid)}.${randomUUID()}.tmp`)
+    let handle
     try {
-      await writeFile(staging, raw, { flag: 'wx', mode: 0o600 })
-      await rename(staging, file)
+      handle = await open(staging, 'wx', 0o600)
+      await handle.writeFile(raw, 'utf8')
+      await handle.sync()
+      await handle.close()
+      handle = undefined
+      await rename(staging, destination)
     } catch (error) {
+      await handle?.close().catch(() => {})
       await rm(staging, { force: true }).catch(() => {})
       throw error
     }
@@ -112,7 +133,8 @@ export function apply(ctx) {
     }
     let parsed
     try {
-      parsed = JSON.parse(raw)
+      // Some editors save a byte-order mark; JSON.parse refuses it.
+      parsed = JSON.parse(raw.replace(/^\uFEFF/u, ''))
     } catch (error) {
       throw new InvalidActions(`${path} is not valid JSON (${error instanceof Error ? error.message : String(error)}); fix or delete the file`)
     }
@@ -132,6 +154,10 @@ export function apply(ctx) {
       } catch (error) {
         return failure(error)
       }
+    }
+    // Only a JSON body is taken, so a plain form or text post from another page cannot reach it.
+    if (!/^application\/json\b/iu.test(request.headers.get('content-type') ?? '')) {
+      return json(415, { code: 'unsupported', message: 'send the list as application/json' })
     }
     let body
     try {

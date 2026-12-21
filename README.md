@@ -12,7 +12,7 @@
   - **填入**：只放进输入框的光标处，改好后自己发送。
 - **内容不限**：可以是一段提示词，也可以是 `/review` 这样的斜杠指令（包括你自己写的 skill）。
 - **键盘也能用**：菜单打开时按 1–9 直接选前 9 个，或用 ↑ ↓ 和回车；Esc 关闭。
-- **在界面里管理**：新增、改名、改内容、切换模式、上移下移、删除。有改动时关闭会先确认，⌘↵ 保存。
+- **在界面里管理**：新增、改名、改内容、切换模式、上移下移、删除。有改动时关闭会先确认，⌘↵（Windows / Linux 上是 Ctrl+Enter）保存。
 - **所有窗口共用**：列表存在一个 JSON 文件里，多个窗口和浏览器看到的是同一份，也可以直接手改。
 
 ## 功能截图
@@ -63,8 +63,9 @@
 |---|---|
 | 打开菜单 | 点闪电按钮；按钮有焦点时也可以按 ↓ |
 | 执行某一条 | 点它，或按它右边的数字 1–9 |
-| 用键盘选 | ↑ ↓ 移动，回车执行，Home / End 到首尾 |
+| 用键盘选 | ↑ ↓ 移动，回车或空格执行，Home / End（PageUp / PageDown）到首尾 |
 | 关闭菜单 | Esc、Tab、再点一次按钮，或点别处 |
+| 接着打字 | 直接打字或按 Shift+回车，菜单会自动收起，字照常进输入框 |
 
 「发送」的规则：
 
@@ -74,6 +75,8 @@
 
 上一条消息还在提交、输入框里已有一条指令，或输入框暂时不能输入时，快捷操作不会执行，按钮上方会说明原因。
 
+为了不误发：鼠标只是停在某一行上时，空格不会执行它；按住回车不放也只算一次。焦点离开这个输入框（比如用快捷键打开了别的面板）时菜单会收起，按键交还给那里。
+
 ### 管理快捷操作
 
 点菜单底部的 **管理快捷操作…**。
@@ -81,7 +84,7 @@
 - **添加快捷操作**：在列表末尾加一条，光标落在名称上。
 - **名称**可以不填，菜单会显示内容的第一行。
 - **模式**在「发送」和「填入」之间切换，方向键也能切。
-- 改完点 **保存** 或按 ⌘↵。名称填了但内容没填时，保存会停在那一条。
+- 改完点 **保存** 或按 ⌘↵（Ctrl+Enter）。名称填了但内容没填时，保存会停在那一条；名称和内容都空的行保存时直接丢掉。
 - 有没保存的修改时，点 ×、取消、Esc 或点遮罩会先问一次，可以选继续编辑或放弃修改。
 
 ## 列表文件
@@ -108,12 +111,16 @@
 最多 100 条。文件也可以直接写成 `actions` 这一层的数组。
 
 - 第一次使用时，插件写入 4 条示例：继续、检查改动、补单测、总结改动。可以全部删掉换成自己的。
-- 文件格式写错时，菜单和管理对话框会显示错误，插件不会覆盖这个文件，改正后再打开菜单即可。
-- 两个窗口同时改列表时，后保存的一方会收到提示，再点一次保存就用它的内容覆盖。
+- 文件格式写错时，菜单和管理对话框会显示错误（之前读到的列表仍可使用），插件不会覆盖这个文件，改正后再打开菜单即可。带 BOM 的文件也能读。
+- 这个文件可以是软链接（比如放在 dotfiles 里），保存时会写到链接指向的文件，链接本身保留。每次保存都先写入磁盘再替换旧文件，断电也不会留下半个文件。
+- 两个窗口同时改列表（或改对话框时手动改了文件）时，后保存的一方会收到提示，不会悄悄覆盖；再点一次保存才用它的内容覆盖。
 
 ## 已知限制
 
-- 插件通过输入框的 `data-composer-card`、`data-composer-input` 属性找到编辑器，用编辑器自己的 focus 恢复光标位置。DeepSeek Harness 没有把这些写成稳定接口，更新后可能失效。
+- 插件用到了几处 DeepSeek Harness 没有写成稳定接口的地方，更新后可能失效：
+  - 输入框的 `data-composer-card`、`data-composer-input` 属性，用来找到编辑器；
+  - 客户端的 `sessions` 服务和 `conversation.input.for(scope)`，用来恢复光标位置、判断输入框能否输入；
+  - Lexical 编辑器挂在 DOM 上的 `__lexicalEditor`，在拿不到上一项时用来恢复光标。
 - 斜杠指令要 DeepSeek Harness 里真的有这条命令或 skill，否则会被当成未知指令拒绝。
 - 只在主会话和可继续的子代理会话里显示，只读的子代理会话里没有按钮。
 
@@ -156,6 +163,8 @@ ELECTRON_RUN_AS_NODE=1 "$N" --test --test-concurrency=1 test/ui.test.mjs
 
 ### 1.1.0
 
+- 修复：保存时可能悄悄覆盖另一个窗口刚做的修改；鼠标停在某一行上时在输入框里按空格会执行它；按住回车会连续执行；焦点离开输入框后菜单仍拦截按键。
+- 列表文件：写入前先落盘，支持软链接和带 BOM 的文件；只接受 JSON 请求。
 - 修复：内容超出菜单和对话框；对话框在矮窗口里超出窗口、标题栏区域的 × 点不到；有改动时点 × 只改了底部一行字，看起来没反应，现在会弹出确认框。
 - 修复：菜单打开后键盘不起作用；选完后光标跳到草稿开头；输入框被禁用时仍然写入；会话关闭后菜单还拦截按键。
 - 界面按 DeepSeek Harness 的菜单和对话框重做：分段切换模式、文本框随内容长高、空列表和读取失败的提示、深色主题。
@@ -177,7 +186,7 @@ ELECTRON_RUN_AS_NODE=1 "$N" --test --test-concurrency=1 test/ui.test.mjs
 
 ![Quick actions menu](docs/images/menu-en.png)
 
-**Features:** each action is a prompt or a slash command such as `/review` (your own skills included). **Send** posts it at once; text already in the composer goes after it (joined by a space for a single slash command, so it becomes the command's argument, otherwise by a blank line), and attachments in the composer go with it. **Insert** only puts it at the caret for you to edit and send. While the menu is open, press 1–9 to run one of the first nine, or use ↑ ↓ and Return; Escape closes it. **Manage quick actions…** at the bottom of the menu adds, renames, edits, switches the mode of, reorders and deletes actions; closing with unsaved changes asks first, and ⌘↵ saves.
+**Features:** each action is a prompt or a slash command such as `/review` (your own skills included). **Send** posts it at once; text already in the composer goes after it (joined by a space for a single slash command, so it becomes the command's argument, otherwise by a blank line), and attachments in the composer go with it. **Insert** only puts it at the caret for you to edit and send. While the menu is open, press 1–9 to run one of the first nine, or use ↑ ↓ (Home / End) and Return or Space; Escape closes it, and typing or Shift+Return closes it and goes to the editor. Space never runs a row the pointer merely rests on, a held Return runs once, and keys pressed outside this composer are left alone. **Manage quick actions…** at the bottom of the menu adds, renames, edits, switches the mode of, reorders and deletes actions; closing with unsaved changes asks first, and ⌘↵ (Ctrl+Enter elsewhere) saves.
 
 ![Manage quick actions](docs/images/manage-en.png)
 
@@ -185,9 +194,9 @@ ELECTRON_RUN_AS_NODE=1 "$N" --test --test-concurrency=1 test/ui.test.mjs
 
 **Install:** in DeepSeek Harness, open **Plugins** › **Add plugin**, enter this repository's URL or a local clone's path, then reload the page. A local path is linked, not copied, so keep the folder in place.
 
-**The list file:** `~/.dsh/storages/quick-actions/actions.json` (under `$DSH_HOME` when it is set), shared by every window. Each action has `text` (required, up to 8000 characters), optional `name` (up to 40), optional `mode` (`send`, the default, or `insert`) and an `id` the plugin fills in; at most 100 actions. A new installation starts with four examples. A file that cannot be read is reported and never overwritten. When two windows save at once, the later one is told and saves again to replace the list.
+**The list file:** `~/.dsh/storages/quick-actions/actions.json` (under `$DSH_HOME` when it is set), shared by every window. Each action has `text` (required, up to 8000 characters), optional `name` (up to 40), optional `mode` (`send`, the default, or `insert`) and an `id` the plugin fills in; at most 100 actions. A new installation starts with four examples. A file that cannot be read is reported (the last good list stays usable) and never overwritten; a byte-order mark is accepted. A symlinked file is written through to its target, and each save is flushed to disk before it replaces the old file. A save over a list changed elsewhere is refused with a notice; saving again replaces it.
 
-**Limits:** the plugin finds the editor through the composer's `data-composer-card` and `data-composer-input` attributes and restores the caret with the editor's own focus. DeepSeek Harness does not document these as stable API, so an update may break them. A slash command must exist in DeepSeek Harness, or it is refused as unknown. The button is hidden in read-only subagent sessions.
+**Limits:** the plugin relies on parts of DeepSeek Harness that are not documented as stable API, so an update may break them: the composer's `data-composer-card` and `data-composer-input` attributes, the Client `sessions` service with `conversation.input.for(scope)` (caret restore, block check), and Lexical's `__lexicalEditor` DOM property as a fallback. A slash command must exist in DeepSeek Harness, or it is refused as unknown. The button is hidden in read-only subagent sessions.
 
 **Privacy:** the list stays in that file on your computer. The plugin only talks to the local DeepSeek Harness Host. What an action sends reaches the model like any message you type.
 
