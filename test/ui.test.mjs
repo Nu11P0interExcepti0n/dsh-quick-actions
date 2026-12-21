@@ -1,0 +1,342 @@
+// The real client.js in headless Chrome, driven with real key presses and clicks over the
+// DevTools protocol: the menu, its keys, the manage dialog, closing, saving and discarding.
+// Needs Google Chrome and test/shots/work/ (run test/shots/capture.sh once to fill it).
+// Run: node --test test/ui.test.mjs
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { copyFile, mkdtemp, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { after, before, test } from 'node:test'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const work = join(here, 'shots', 'work')
+const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+
+let chrome
+let profile
+let socket
+let seq = 0
+const pending = new Map()
+
+async function available() {
+  try {
+    await stat(CHROME)
+    await stat(join(work, 'react', 'umd', 'react.production.min.js'))
+    return true
+  } catch {
+    return false
+  }
+}
+const skip = !(await available()) && 'needs Google Chrome and test/shots/work (run test/shots/capture.sh once)'
+
+function send(method, params = {}) {
+  const id = ++seq
+  socket.send(JSON.stringify({ id, method, params }))
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject })
+    setTimeout(() => { if (pending.delete(id)) reject(new Error(`${method} timed out`)) }, 10_000)
+  })
+}
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+async function evaluate(expression) {
+  const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+  if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
+  return result.value
+}
+
+/** Wait until `expression` is truthy in the page. */
+async function until(expression, label = expression) {
+  for (let i = 0; i < 100; i++) {
+    if (await evaluate(expression)) return
+    await sleep(30)
+  }
+  throw new Error(`timed out waiting for ${label}`)
+}
+
+const KEYS = {
+  Escape: { code: 'Escape', keyCode: 27 },
+  Enter: { code: 'Enter', keyCode: 13 },
+  Tab: { code: 'Tab', keyCode: 9 },
+  ArrowDown: { code: 'ArrowDown', keyCode: 40 },
+  ArrowUp: { code: 'ArrowUp', keyCode: 38 },
+  End: { code: 'End', keyCode: 35 },
+}
+async function press(key, modifiers = 0) {
+  const known = KEYS[key] ?? { code: /^\d$/.test(key) ? `Digit${key}` : `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0) }
+  const text = key.length === 1 ? key : key === 'Enter' ? '\r' : undefined
+  const base = { key, code: known.code, windowsVirtualKeyCode: known.keyCode, modifiers }
+  await send('Input.dispatchKeyEvent', { type: text && !modifiers ? 'keyDown' : 'rawKeyDown', ...base, ...(text && !modifiers ? { text } : {}) })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base })
+  await sleep(60)
+}
+
+/** A real mouse click at the centre of the first element matching `selector`, scrolled into view as a user would. */
+async function click(selector) {
+  const box = await evaluate(`(() => {
+    const n = document.querySelector(${JSON.stringify(selector)})
+    if (!n) return null
+    n.scrollIntoView({ block: 'nearest' })
+    const r = n.getBoundingClientRect()
+    const x = r.left + r.width / 2, y = r.top + r.height / 2
+    const hit = document.elementFromPoint(x, y)
+    return { x, y, reachable: hit !== null && (hit === n || n.contains(hit)) }
+  })()`)
+  assert.ok(box, `nothing matches ${selector}`)
+  assert.ok(box.reachable, `${selector} is covered or outside the window`)
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+    await send('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: type === 'mouseMoved' ? 0 : 1 })
+  }
+  await sleep(80)
+}
+async function typeText(text) {
+  await send('Input.insertText', { text })
+  await sleep(60)
+}
+
+const exists = selector => `!!document.querySelector(${JSON.stringify(selector)})`
+const calls = () => evaluate('JSON.stringify(window.__calls)').then(JSON.parse)
+const activeRow = () => evaluate(`document.querySelector('.dsh-qa-item[data-active]')?.textContent ?? null`)
+const focused = () => evaluate(`(() => { const a = document.activeElement; return a?.id || a?.className || a?.tagName })()`)
+
+async function open(scenario = 'manage') {
+  await send('Page.navigate', { url: `file://${work}/harness.html?s=${scenario}&lang=zh` })
+  await until(exists('.dsh-qa-btn'), 'the button')
+  await evaluate(`delete window.__noAfter`)
+}
+
+before(async () => {
+  if (skip) return
+  await copyFile(join(here, '..', 'client.js'), join(work, 'client.js'))
+  await copyFile(join(here, 'shots', 'harness.html'), join(work, 'harness.html'))
+  await copyFile(join(here, 'shots', 'scenarios.js'), join(work, 'scenarios.js'))
+  profile = await mkdtemp(join(tmpdir(), 'dqa-ui-'))
+  chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    `--user-data-dir=${profile}`, '--allow-file-access-from-files', '--remote-debugging-port=0', '--window-size=1000,720', 'about:blank'],
+  { stdio: ['ignore', 'ignore', 'pipe'] })
+  const endpoint = await new Promise((resolve, reject) => {
+    let log = ''
+    chrome.stderr.on('data', (chunk) => {
+      log += chunk
+      const match = /DevTools listening on (ws:\/\/\S+)/.exec(log)
+      if (match) resolve(match[1])
+    })
+    chrome.on('exit', code => reject(new Error(`Chrome exited (${String(code)})`)))
+    setTimeout(() => reject(new Error('Chrome did not start')), 15_000)
+  })
+  const targets = await (await fetch(endpoint.replace(/^ws/, 'http').replace(/\/devtools\/browser\/.*$/, '/json'))).json()
+  socket = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl)
+  socket.onmessage = (event) => {
+    const message = JSON.parse(event.data)
+    const waiter = pending.get(message.id)
+    if (waiter === undefined) return
+    pending.delete(message.id)
+    if (message.error) waiter.reject(new Error(message.error.message))
+    else waiter.resolve(message.result)
+  }
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject })
+  await send('Page.enable')
+  await send('Runtime.enable')
+})
+
+after(async () => {
+  socket?.close()
+  if (chrome && chrome.exitCode === null) {
+    const exited = new Promise(resolve => chrome.once('exit', resolve))
+    chrome.kill()
+    await Promise.race([exited, sleep(5000)])
+  }
+  if (profile) await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+})
+
+/** Scenario pages run their own clicks after load; these tests start from a plain page. */
+async function fresh() {
+  await open('plain')
+}
+
+test('the menu opens from the button and every row fits inside it', { skip }, async () => {
+  await fresh()
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  await until(`getComputedStyle(document.querySelector('.dsh-qa-menu').parentElement === document.body ? document.querySelector('.dsh-qa-menu') : document.querySelector('.dsh-qa-menu')).opacity === '1'`, 'menu placed')
+  const overflow = await evaluate(`(() => {
+    const menu = document.querySelector('.dsh-qa-menu').getBoundingClientRect()
+    const bad = []
+    for (const n of document.querySelectorAll('.dsh-qa-menu *')) {
+      const r = n.getBoundingClientRect()
+      if (r.width === 0) continue
+      if (r.left < menu.left - 0.5 || r.right > menu.right + 0.5) bad.push(n.className || n.tagName)
+    }
+    const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight
+    if (menu.left < 0 || menu.right > vw || menu.top < 0 || menu.bottom > vh) bad.push('menu outside window')
+    return bad
+  })()`)
+  assert.deepEqual(overflow, [])
+  assert.equal(await activeRow(), null, 'opened with the pointer, no row is highlighted yet')
+})
+
+test('arrow keys move the highlight, Return runs it, and focus stays in the editor', { skip }, async () => {
+  await fresh()
+  await click('#editor')
+  await typeText('只处理 live 仓库')
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  await press('ArrowDown')
+  assert.match(await activeRow(), /继续/)
+  await press('ArrowDown')
+  assert.match(await activeRow(), /检查改动/)
+  await press('ArrowUp')
+  await press('ArrowUp')
+  assert.match(await activeRow(), /管理快捷操作/, 'up from the first row wraps to the last')
+  await press('ArrowDown')
+  await press('Enter')
+  await until(`!document.querySelector('.dsh-qa-menu')`, 'menu closed')
+  const log = await calls()
+  assert.deepEqual(log.at(-1), ['submit', '继续\n\n只处理 live 仓库'], 'the typed text goes after the action')
+  assert.equal(await focused(), 'editor')
+})
+
+test('number keys pick a row; an Insert action only fills the composer', { skip }, async () => {
+  await fresh()
+  await click('#editor')
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  await press('3')
+  await until(`!document.querySelector('.dsh-qa-menu')`, 'menu closed')
+  const log = await calls()
+  assert.equal(log.at(-1)[0], 'setDraft')
+  assert.match(log.at(-1)[1], /补单测|单元测试/)
+  assert.ok(!log.some(c => c[0] === 'submit'), 'Insert never submits')
+  assert.match(await evaluate(`document.getElementById('editor').textContent`), /单元测试/)
+})
+
+test('Escape and an outside click close the menu without running anything', { skip }, async () => {
+  await fresh()
+  await click('#editor')
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  await press('Escape')
+  await until(`!document.querySelector('.dsh-qa-menu')`, 'closed by Escape')
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  await click('.chat')
+  await until(`!document.querySelector('.dsh-qa-menu')`, 'closed by an outside click')
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  await click('.dsh-qa-btn')
+  await until(`!document.querySelector('.dsh-qa-menu')`, 'closed by the button again')
+  assert.deepEqual(await calls(), [])
+})
+
+test('a busy composer refuses and says why', { skip }, async () => {
+  await fresh()
+  await evaluate(`window.__setPhase('sending')`)
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  await press('1')
+  await until(exists('.dsh-qa-notice'), 'the notice')
+  assert.match(await evaluate(`document.querySelector('.dsh-qa-notice').textContent`), /还在提交/)
+  assert.deepEqual(await calls(), [])
+})
+
+async function openManage() {
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  await click('.dsh-qa-menu-foot .dsh-qa-item')
+  await until(exists('.dsh-qa-dialog .dsh-qa-card'), 'the dialog with its rows')
+}
+
+test('× closes an unchanged dialog at once', { skip }, async () => {
+  await fresh()
+  await openManage()
+  await click('.dsh-qa-close')
+  await until(`!document.querySelector('.dsh-qa-dialog')`, 'dialog closed by ×')
+})
+
+test('× and Escape on a changed dialog ask first; Keep editing keeps the changes', { skip }, async () => {
+  await fresh()
+  await openManage()
+  await click('.dsh-qa-input')
+  await typeText('!')
+  await click('.dsh-qa-close')
+  await until(`document.querySelectorAll('.dsh-qa-dialog').length === 2`, 'the discard question')
+  assert.match(await evaluate(`document.querySelectorAll('.dsh-qa-dialog')[1].textContent`), /放弃未保存的修改/)
+  await click('.dsh-qa-modal[data-level=top] .dsh-qa-act:not([data-variant])')
+  await until(`document.querySelectorAll('.dsh-qa-dialog').length === 1`, 'back to the editor')
+  assert.match(await evaluate(`document.querySelector('.dsh-qa-input').value`), /!$/, 'the change is still there')
+  await press('Escape')
+  await until(`document.querySelectorAll('.dsh-qa-dialog').length === 2`, 'Escape asks too')
+  await press('Escape')
+  await until(`document.querySelectorAll('.dsh-qa-dialog').length === 1`, 'Escape on the question keeps editing')
+  await click('.dsh-qa-foot .dsh-qa-act:not([data-variant])')
+  await until(`document.querySelectorAll('.dsh-qa-dialog').length === 2`, 'Cancel asks too')
+  await click('.dsh-qa-modal[data-level=top] .dsh-qa-act[data-variant=primary]')
+  await until(`!document.querySelector('.dsh-qa-dialog')`, 'Discard closes everything')
+})
+
+test('add, reorder, delete and save; ⌘↵ saves too', { skip }, async () => {
+  await fresh()
+  await openManage()
+  const before = await evaluate(`document.querySelectorAll('.dsh-qa-card').length`)
+  assert.equal(await evaluate(`document.querySelector('.dsh-qa-foot .dsh-qa-act[data-variant=primary]').disabled`), true, 'Save waits for a change')
+  await click('.dsh-qa-add')
+  await until(`document.querySelectorAll('.dsh-qa-card').length === ${String(before + 1)}`, 'a new row')
+  assert.equal(await evaluate(`document.activeElement === document.querySelectorAll('.dsh-qa-input')[${String(before)}]`), true, 'the new name field has focus')
+  await typeText('新的')
+  await press('Tab')
+  await press('Tab')
+  await press('Tab')
+  await press('Tab')
+  await press('Tab')
+  await press('Tab')
+  await evaluate(`document.querySelectorAll('.dsh-qa-textarea')[${String(before)}].focus()`)
+  await typeText('/new-command')
+  await evaluate(`document.querySelectorAll('.dsh-qa-card')[0].querySelector('[data-move=down]').click()`)
+  await sleep(80)
+  assert.match(await evaluate(`document.querySelectorAll('.dsh-qa-input')[1].value`), /继续/, 'the first row moved down')
+  await evaluate(`document.querySelectorAll('.dsh-qa-card')[0].querySelector('[data-danger]').click()`)
+  await sleep(80)
+  assert.equal(await evaluate(`document.querySelectorAll('.dsh-qa-card').length`), before)
+  await press('Enter', 4) // ⌘ on macOS (meta modifier)
+  await until(`!document.querySelector('.dsh-qa-dialog')`, 'saved with ⌘↵')
+  const saved = await evaluate(`fetch('api/local-quick-actions/actions').then(r => r.json()).then(b => b.actions.map(a => a.name + '|' + a.text + '|' + a.mode))`)
+  assert.equal(saved.at(-1), '新的|/new-command|send')
+  assert.equal(saved[0].split('|')[0], '继续')
+})
+
+test('saving with a name but no content points at the empty field', { skip }, async () => {
+  await fresh()
+  await openManage()
+  await click('.dsh-qa-add')
+  await typeText('没内容')
+  await click('.dsh-qa-foot .dsh-qa-act[data-variant=primary]')
+  await until(exists('.dsh-qa-card[data-invalid]'), 'the row is marked')
+  assert.match(await evaluate(`document.querySelector('.dsh-qa-foot-note').textContent`), /还没填内容/)
+  assert.equal(await evaluate(`document.activeElement.classList.contains('dsh-qa-textarea')`), true, 'focus moves to the empty content')
+  assert.ok(await evaluate(exists('.dsh-qa-dialog')), 'nothing was saved')
+})
+
+test('the dialog fits a short, narrow window and its footer stays reachable', { skip }, async () => {
+  await send('Emulation.setDeviceMetricsOverride', { width: 520, height: 460, deviceScaleFactor: 1, mobile: false })
+  try {
+    await fresh()
+    await openManage()
+    const box = await evaluate(`(() => {
+      const d = document.querySelector('.dsh-qa-dialog').getBoundingClientRect()
+      const f = document.querySelector('.dsh-qa-foot').getBoundingClientRect()
+      const x = document.querySelector('.dsh-qa-close').getBoundingClientRect()
+      const wide = [...document.querySelectorAll('.dsh-qa-dialog *')].filter(n => { const r = n.getBoundingClientRect(); return r.width > 0 && (r.right > d.right + 0.5 || r.left < d.left - 0.5) }).map(n => n.className)
+      return { d: [d.top, d.bottom, d.left, d.right], f: f.bottom, x: x.top, vw: innerWidth, vh: innerHeight, wide }
+    })()`)
+    assert.ok(box.d[0] >= 0 && box.d[1] <= box.vh && box.d[2] >= 0 && box.d[3] <= box.vw, `dialog inside the window: ${JSON.stringify(box)}`)
+    assert.ok(box.f <= box.vh, 'footer visible')
+    assert.ok(box.x >= 48, 'the close button is below the title-bar strip')
+    assert.deepEqual(box.wide, [])
+    await click('.dsh-qa-close')
+    await until(`!document.querySelector('.dsh-qa-dialog')`, '× works in a small window')
+  } finally {
+    await send('Emulation.clearDeviceMetricsOverride')
+  }
+})

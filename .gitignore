@@ -1,0 +1,13 @@
+# macOS
+.DS_Store
+
+# Test and screenshot work files
+*.tmp
+test/shots/work/
+test/shots/out/
+node_modules/
+
+# Editors
+.vscode/
+.idea/
+*.swp

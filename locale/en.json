@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Quick actions",
+    "description": "Adds a lightning button next to the screenshot button in the composer toolbar. It opens your saved quick actions; select one to run it. An action is a prompt or a slash command such as /review. Send actions are posted at once, together with any text and attachments already in the composer; Insert actions only go into the composer for you to edit and send. While the menu is open, press 1–9, or use the arrow keys and Return. Manage quick actions at the bottom of the menu adds, edits, reorders and deletes them. The list is saved in ~/.dsh/storages/quick-actions/actions.json, shared by every window, and can also be edited by hand."
+  }
+}
