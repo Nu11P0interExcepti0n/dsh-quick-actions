@@ -14,7 +14,7 @@
  * through to its target, and every save reaches the disk before it replaces the old file.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, readlink, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
@@ -88,14 +88,31 @@ export function apply(ctx) {
     return run
   }
 
-  /** Where a save lands: the file itself, or the target of a symlink put in its place. */
+  /**
+   * Where a save lands: the file itself, or the final target of the symlink chain put in its place.
+   * lstat sees a link even when its target is missing, so a dangling link is resolved too: each
+   * relative target is taken from the directory holding that link, and the final path is created
+   * instead of the link being renamed over. Chains are bounded and loops are rejected.
+   */
   async function target() {
-    try {
-      return await realpath(file)
-    } catch (error) {
-      if (error?.code === 'ENOENT') return file
-      throw error
+    let current = file
+    const seen = new Set()
+    for (let depth = 0; depth < 40; depth++) {
+      let info
+      try {
+        info = await lstat(current)
+      } catch (error) {
+        if (error?.code === 'ENOENT') return current
+        throw error
+      }
+      if (!info.isSymbolicLink()) return current
+      if (seen.has(current)) throw new Error(`too many symbolic links while resolving ${path}`)
+      seen.add(current)
+      const link = await readlink(current)
+      if (link.includes('\0')) throw new Error(`invalid symbolic link at ${path}`)
+      current = resolve(dirname(current), link)
     }
+    throw new Error(`too many symbolic links while resolving ${path}`)
   }
 
   /**
@@ -105,6 +122,9 @@ export function apply(ctx) {
   async function save(actions) {
     await mkdir(dir, { recursive: true })
     const destination = await target()
+    // A dangling link may point into a directory that does not exist yet; staging lives beside
+    // the final target, so create that directory instead of failing with ENOENT.
+    await mkdir(dirname(destination), { recursive: true })
     const raw = `${JSON.stringify({ version: 1, actions }, null, 2)}\n`
     const staging = join(dirname(destination), `.actions.${String(process.pid)}.${randomUUID()}.tmp`)
     let handle

@@ -70,11 +70,24 @@
   const state = { actions: scenario.actions[lang], revision: 'r1' }
   let loadDelay = 0
   let saveDelay = 0
+  let hangLoad = false
+  let hangSave = false
   window.__delayNextLoad = (ms) => { loadDelay = ms }
   window.__delayNextSave = (ms) => { saveDelay = ms }
+  // A request that only settles when the client aborts it, as a dead Host connection does.
+  window.__hangNextLoad = () => { hangLoad = true }
+  window.__hangNextSave = () => { hangSave = true }
+  const hang = (init) => new Promise((resolve, reject) => {
+    const signal = init.signal
+    const abort = () => reject(signal?.reason ?? new Error('aborted'))
+    if (signal?.aborted === true) abort()
+    else signal?.addEventListener('abort', abort, { once: true })
+  })
   const answer = () => new Response(JSON.stringify({ ...state, path: '~/.dsh/storages/quick-actions/actions.json' }), { status: 200, headers: { 'content-type': 'application/json' } })
   window.fetch = async (url, init = {}) => {
     if (!String(url).endsWith('api/local-quick-actions/actions')) return new Response('{}', { status: 404 })
+    if ((init.method ?? 'GET') === 'POST' && hangSave) { hangSave = false; return hang(init) }
+    if ((init.method ?? 'GET') === 'GET' && hangLoad) { hangLoad = false; return hang(init) }
     if ((init.method ?? 'GET') === 'POST') {
       if (saveDelay > 0) {
         const wait = saveDelay

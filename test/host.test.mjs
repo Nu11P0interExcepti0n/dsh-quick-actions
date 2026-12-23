@@ -1,7 +1,7 @@
 // The Host route: first-run defaults, saving, conflicts, validation, and hand-edited files.
 // Run: node --test test/
 import assert from 'node:assert/strict'
-import { lstat, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -142,6 +142,70 @@ test('a symlinked list is written through to its target and stays a link', async
   assert.match(await readFile(elsewhere, 'utf8'), /saved through the link/)
   await rm(file, { force: true })
   await rm(elsewhere, { force: true })
+})
+
+test('a dangling symlinked list is written to its target and stays a link', async () => {
+  const elsewhere = join(home, 'missing-target.json')
+  await rm(file, { force: true })
+  await rm(elsewhere, { force: true })
+  await symlink(elsewhere, file)
+  const [status, body] = await get()
+  assert.equal(status, 200)
+  assert.deepEqual(body.actions.map(a => a.name), ['继续', '检查改动', '补单测', '总结改动'])
+  assert.ok((await lstat(file)).isSymbolicLink(), 'the first read keeps the link')
+  assert.equal(JSON.parse(await readFile(elsewhere, 'utf8')).actions.length, 4, 'defaults go to the target')
+
+  const [savedStatus] = await post({ revision: body.revision, actions: [{ text: 'through a dangling link' }] })
+  assert.equal(savedStatus, 200)
+  assert.ok((await lstat(file)).isSymbolicLink(), 'a save keeps the link')
+  assert.match(await readFile(elsewhere, 'utf8'), /through a dangling link/)
+  await rm(file, { force: true })
+  await rm(elsewhere, { force: true })
+})
+
+test('a dangling symlink into a missing directory is created on the first read and save', async () => {
+  const targetDir = join(home, 'not-created', 'nested')
+  const elsewhere = join(targetDir, 'actions.json')
+  await rm(file, { force: true })
+  await rm(join(home, 'not-created'), { recursive: true, force: true })
+  await symlink(elsewhere, file)
+
+  const [status, body] = await get()
+  assert.equal(status, 200)
+  assert.deepEqual(body.actions.map(a => a.name), ['继续', '检查改动', '补单测', '总结改动'])
+  assert.ok((await lstat(file)).isSymbolicLink(), 'the first read keeps the link')
+  assert.ok((await lstat(targetDir)).isDirectory(), 'the target directory is created')
+  assert.equal(JSON.parse(await readFile(elsewhere, 'utf8')).actions.length, 4, 'defaults go to the target')
+
+  const [savedStatus, saved] = await post({ revision: body.revision, actions: [{ text: 'into a missing directory' }] })
+  assert.equal(savedStatus, 200)
+  assert.equal(saved.actions[0].text, 'into a missing directory')
+  assert.ok((await lstat(file)).isSymbolicLink(), 'a save keeps the link')
+  assert.deepEqual(JSON.parse(await readFile(elsewhere, 'utf8')).actions.map(a => a.text), ['into a missing directory'])
+
+  await rm(file, { force: true })
+  await rm(join(home, 'not-created'), { recursive: true, force: true })
+})
+
+test('a relative dangling link chain is resolved to its final target', async () => {
+  const targetDir = join(home, 'targets')
+  const target = join(targetDir, 'actions.json')
+  const middle = join(home, 'middle.json')
+  await mkdir(targetDir, { recursive: true })
+  await rm(file, { force: true })
+  await rm(middle, { force: true })
+  await rm(target, { force: true })
+  await symlink(join('targets', 'actions.json'), middle)
+  await symlink(join('..', '..', 'middle.json'), file)
+  const [status] = await get()
+  assert.equal(status, 200)
+  assert.ok((await lstat(file)).isSymbolicLink(), 'the outer link is kept')
+  assert.ok((await lstat(middle)).isSymbolicLink(), 'the intermediate link is kept')
+  assert.equal(JSON.parse(await readFile(target, 'utf8')).actions.length, 4)
+  await rm(file, { force: true })
+  await rm(middle, { force: true })
+  await rm(target, { force: true })
+  await rm(targetDir, { recursive: true, force: true })
 })
 
 test('saves leave no temporary files behind', async () => {

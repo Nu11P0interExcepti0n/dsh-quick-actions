@@ -13,6 +13,13 @@ window.__ModuleLoader__.load({
     const MAX_TEXT = 8000
     const MAC = /Mac|iPhone|iPad/u.test(navigator.platform || navigator.userAgent)
     const SAVE_KEYS = MAC ? '⌘↵' : 'Ctrl+Enter'
+    // A dead Host connection must not leave the shared load/save queue waiting forever. Keep the
+    // window below Desktop's 10-second update drain window so an update never waits on this request.
+    const REQUEST_TIMEOUT_MS = 8000
+    const requestTimeoutMs = () => {
+      const injected = Number(globalThis.__dshQuickActionsTimeoutMs)
+      return Number.isFinite(injected) && injected > 0 ? injected : REQUEST_TIMEOUT_MS
+    }
 
     const zh = {
       label: '快捷操作',
@@ -33,6 +40,7 @@ window.__ModuleLoader__.load({
       untitled: '空白快捷操作',
       undo: '撤销',
       limitReached: '最多 100 条快捷操作',
+      timeout: '请求超时，请再试一次',
       dialogTitle: '管理快捷操作',
       dialogHint: '「发送」点了直接发出，输入框里已有的文字和附件会一起发；「填入」只放进输入框，改好再发。菜单里按 1–9 直接选前 9 个。',
       namePlaceholder: '名称',
@@ -82,6 +90,7 @@ window.__ModuleLoader__.load({
       untitled: 'Empty quick action',
       undo: 'Undo',
       limitReached: 'At most 100 quick actions',
+      timeout: 'The request timed out. Try again.',
       dialogTitle: 'Manage quick actions',
       dialogHint: 'Send posts it at once, together with any text and attachments already in the composer. Insert only puts it in the composer for you to edit and send. In the menu, press 1–9 to pick one of the first nine.',
       namePlaceholder: 'Name',
@@ -127,7 +136,7 @@ window.__ModuleLoader__.load({
 
 .dsh-qa-pop{position:fixed;z-index:1100;max-width:calc(100vw - 24px)}
 .dsh-qa-menu{display:flex;flex-direction:column;width:min(340px,calc(100vw - 24px));padding:4px;border-radius:var(--dsw-radius-lg);background:var(--dsw-menu-surface-fill,var(--dsw-alias-bg-overlay));backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);outline:none;animation:dsh-qa-fade .12s ease-out}
-.dsh-qa-menu-head{flex:none;padding:5px 8px 3px;font-size:11px;line-height:16px;font-weight:500;color:var(--dsw-alias-label-tertiary)}
+.dsh-qa-menu-head{flex:none;padding:5px 8px 3px;font-size:11px;line-height:16px;font-weight:500;color:color-mix(in srgb,var(--dsw-alias-label-secondary) 82%,var(--dsw-alias-label-primary))}
 .dsh-qa-menu-list{display:flex;flex-direction:column;min-height:0;max-height:420px;overflow-y:auto;overscroll-behavior:contain}
 .dsh-qa-menu-foot{flex:none;display:flex;flex-direction:column;margin-top:3px;padding-top:3px;border-top:.5px solid var(--dsw-alias-border-l2)}
 .dsh-qa-menu-note{padding:6px 8px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
@@ -142,10 +151,10 @@ window.__ModuleLoader__.load({
 .dsh-qa-item-icon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:16px;height:16px;color:var(--dsw-alias-menu-icon,var(--dsw-alias-label-secondary))}
 .dsh-qa-item-name{flex:0 1 auto;min-width:0;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-qa-item-name[data-solo]{flex:1 1 0;max-width:none}
-.dsh-qa-item-detail{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+.dsh-qa-item-detail{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;color:color-mix(in srgb,var(--dsw-alias-label-secondary) 82%,var(--dsw-alias-label-primary))}
 .dsh-qa-item-detail[data-command]{font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:11.5px}
 .dsh-qa-tag{flex:none;padding:0 6px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);font-size:11px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.dsh-qa-key{display:inline-flex;flex:none;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:5px;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2);font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.dsh-qa-key{display:inline-flex;flex:none;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:5px;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2);font-size:11px;line-height:16px;color:color-mix(in srgb,var(--dsw-alias-label-secondary) 82%,var(--dsw-alias-label-primary))}
 
 .dsh-qa-tip{display:flex;flex-direction:column;width:max-content;max-width:min(280px,calc(100vw - 24px));padding:3px 7px 4px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-tooltip-bg);color:var(--dsw-alias-tooltip-label);pointer-events:none;animation:dsh-qa-fade .15s ease-in-out}
 .dsh-qa-tip small{font-size:11px;line-height:16px;opacity:.72}
@@ -199,14 +208,14 @@ window.__ModuleLoader__.load({
 .dsh-qa-empty{display:flex;flex-direction:column;align-items:center;gap:6px;padding:24px 12px 16px;text-align:center}
 .dsh-qa-empty-icon{display:grid;place-items:center;width:40px;height:40px;margin-bottom:4px;border-radius:12px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
 .dsh-qa-empty strong{font-size:14px;line-height:22px;font-weight:500}
-.dsh-qa-empty span{max-width:400px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary);text-wrap:pretty}
+.dsh-qa-empty span{max-width:400px;font-size:13px;line-height:20px;color:color-mix(in srgb,var(--dsw-alias-label-secondary) 82%,var(--dsw-alias-label-primary));text-wrap:pretty}
 .dsh-qa-state{display:flex;align-items:center;gap:10px;padding:12px;border-radius:var(--dsw-radius-md);font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
 .dsh-qa-state[data-level=error]{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent);color:var(--dsw-alias-state-error-primary)}
 .dsh-qa-state[data-level=info]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dsh-qa-state span{flex:1;min-width:0;overflow-wrap:anywhere}
 .dsh-qa-foot{flex:none;display:flex;align-items:center;gap:8px;padding:14px 24px 20px;border-top:.5px solid var(--dsw-alias-border-l2)}
 .dsh-qa-dialog[data-size=small] .dsh-qa-foot{justify-content:flex-end;padding:8px 24px 24px;border-top:none}
-.dsh-qa-foot-note{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+.dsh-qa-foot-note{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:18px;color:color-mix(in srgb,var(--dsw-alias-label-secondary) 82%,var(--dsw-alias-label-primary))}
 .dsh-qa-foot-note[data-level=error]{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;white-space:normal;overflow-wrap:anywhere;color:var(--dsw-alias-state-error-primary)}
 .dsh-qa-path{display:inline-flex;min-width:0;max-width:100%;vertical-align:bottom}
 .dsh-qa-path-dir{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -226,6 +235,8 @@ window.__ModuleLoader__.load({
 `
 
     const errorText = error => (error instanceof Error ? error.message : String(error))
+    const timeoutFallback = 'The request timed out'
+    let timeoutText = () => timeoutFallback
     const firstLine = text => text.split('\n').find(line => line.trim() !== '')?.trim() ?? ''
     const excerpt = (text, max = 40) => {
       const chars = [...text]
@@ -249,6 +260,37 @@ window.__ModuleLoader__.load({
         out[name] = typeof own === 'function' ? (event) => { own(event); event.stopPropagation() } : stop
       }
       return out
+    }
+
+    /**
+     * One Host request with a bounded life. The abort stops the fetch, and the race also settles
+     * the caller if a fetch implementation ignores the signal, so a dead connection cannot leave
+     * the shared load/save queue waiting forever. The timer covers reading the body as well.
+     */
+    async function fetchWithTimeout(url, init = {}) {
+      const controller = new AbortController()
+      let timer
+      const expired = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const error = new Error(timeoutText())
+          error.name = 'TimeoutError'
+          // Settle first: even if abort is unsupported, the queue must not stay blocked.
+          reject(error)
+          try { controller.abort(error) } catch { /* the caller is already released */ }
+        }, requestTimeoutMs())
+      })
+      try {
+        return await Promise.race([
+          (async () => {
+            const response = await fetch(url, { ...init, signal: controller.signal })
+            const body = await response.json().catch(() => ({}))
+            return { response, body }
+          })(),
+          expired,
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
     }
 
     /** The saved list, shared by every composer on this page; the Host file is the source. */
@@ -278,8 +320,7 @@ window.__ModuleLoader__.load({
         if (store.state.status !== 'ready') store.set({ status: 'loading', error: null })
         const run = store.enqueue(async () => {
           try {
-            const response = await fetch(ROUTE, { cache: 'no-store' })
-            const body = await response.json().catch(() => ({}))
+            const { response, body } = await fetchWithTimeout(ROUTE, { cache: 'no-store' })
             if (response.ok && Array.isArray(body.actions)) store.accept(body)
             else store.set({ status: 'error', error: body.message ?? `HTTP ${String(response.status)}` })
           } catch (error) {
@@ -297,13 +338,12 @@ window.__ModuleLoader__.load({
        */
       save(actions, revision) {
         return store.enqueue(async () => {
-          const response = await fetch(ROUTE, {
+          const { response, body } = await fetchWithTimeout(ROUTE, {
             method: 'POST',
             cache: 'no-store',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ revision, actions }),
           })
-          const body = await response.json().catch(() => ({}))
           if (response.ok && Array.isArray(body.actions)) { store.accept(body); return { ok: true } }
           if (response.status === 409 && Array.isArray(body.actions)) { store.accept(body); return { ok: false, conflict: true } }
           return { ok: false, message: body.message ?? `HTTP ${String(response.status)}` }
@@ -613,6 +653,11 @@ window.__ModuleLoader__.load({
       }
       const undoRemove = () => {
         if (saving || removed === null) return
+        // Restoring on top of a full list would make 101 rows, which the Host refuses to save.
+        if (rows.length >= MAX_ACTIONS) {
+          setError(t('limitReached'))
+          return
+        }
         const { row, index } = removed
         setRemoved(null)
         edit((list) => {
@@ -1139,6 +1184,12 @@ window.__ModuleLoader__.load({
           runtime.ctx = ctx
           return () => { if (runtime.ctx === ctx) runtime.ctx = undefined }
         }, 'quick-actions: context')
+        ctx.effect(() => {
+          timeoutText = () => {
+            try { return ctx.locale.bind(NS)('timeout') } catch { return timeoutFallback }
+          }
+          return () => { timeoutText = () => timeoutFallback }
+        }, 'quick-actions: timeout text')
         ctx.effect(() => ctx.locale.register(NS, 'zh', zh), 'quick-actions: zh dictionary')
         ctx.effect(() => ctx.locale.register(NS, 'en', en), 'quick-actions: en dictionary')
         ctx.effect(() => {
