@@ -36,7 +36,7 @@ const DEFAULT_ACTIONS = [
 ]
 
 const NO_STORE = { 'cache-control': 'no-store' }
-const json = (status, body) => Response.json(body, { status, headers: NO_STORE })
+const json = (status, body, headers = {}) => Response.json(body, { status, headers: { ...NO_STORE, ...headers } })
 
 class InvalidActions extends Error {}
 
@@ -148,6 +148,9 @@ export function apply(ctx) {
   }
 
   async function handle(request) {
+    if (request.method !== 'GET' && request.method !== 'POST') {
+      return json(405, { code: 'method', message: 'use GET or POST' }, { allow: 'GET, POST' })
+    }
     if (request.method !== 'POST') {
       try {
         return json(200, { ...(await serialize(load)), path })

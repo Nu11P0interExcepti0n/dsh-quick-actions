@@ -46,8 +46,14 @@ const STARTER = {
 }
 STARTER.en = STARTER.zh
 
+const MANY = {
+  zh: Array.from({ length: 100 }, (_, i) => ({ id: `m${i}`, name: `操作 ${i + 1}`, text: `第 ${i + 1} 条快捷操作`, mode: 'send' })),
+  en: Array.from({ length: 100 }, (_, i) => ({ id: `m${i}`, name: `Action ${i + 1}`, text: `Quick action ${i + 1}`, mode: 'send' })),
+}
+
 const SCENARIOS = {
   plain: { actions: STARTER, chat: CHAT },
+  many: { actions: MANY, chat: CHAT },
   menu: { actions: DEFAULTS, chat: CHAT, draft: { zh: '重点看 retry.go', en: 'focus on retry.go' }, after: (doc) => {
     press(doc, '.dsh-qa-btn')
     setTimeout(() => hoverRow(doc, 1), 120)

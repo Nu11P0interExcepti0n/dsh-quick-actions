@@ -35,6 +35,13 @@ test('the route is owner-only GET and POST under /api', () => {
   assert.deepEqual(route.methods, ['GET', 'POST'])
 })
 
+test('other methods are refused without reading the list', async () => {
+  const response = await route.fetch(new Request(url(), { method: 'PUT' }))
+  assert.equal(response.status, 405)
+  assert.equal(response.headers.get('allow'), 'GET, POST')
+  assert.equal((await response.json()).code, 'method')
+})
+
 test('the first read writes the default list', async () => {
   const [status, body] = await get()
   assert.equal(status, 200)

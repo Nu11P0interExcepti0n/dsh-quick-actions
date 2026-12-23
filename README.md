@@ -11,8 +11,9 @@
   - **发送**：直接发出。输入框里已经写的文字会接在后面一起发，比如输入框写着「重点看 retry.go」，点「检查改动」就发出「检查改动…」加上这句话。
   - **填入**：只放进输入框的光标处，改好后自己发送。
 - **内容不限**：可以是一段提示词，也可以是 `/review` 这样的斜杠指令（包括你自己写的 skill）。
+- **执行有反馈**：填入后会显示刚填入的是哪一条，发送后会显示已触发哪一条；读取、发送和填入失败仍会在原位置说明原因。发送反馈表示已触发提交，不代表模型已经处理完。
 - **键盘也能用**：菜单打开时按 1–9 直接选前 9 个，或用 ↑ ↓ 和回车；Esc 关闭。
-- **在界面里管理**：新增、改名、改内容、切换模式、上移下移、删除。有改动时关闭会先确认，⌘↵（Windows / Linux 上是 Ctrl+Enter）保存。
+- **在界面里管理**：新增、改名、改内容、切换模式、上移下移、删除，删除后可以撤销。保存期间表单会锁定，避免保存时又改了内容而丢失；有改动时关闭会先确认，⌘↵（Windows / Linux 上是 Ctrl+Enter）保存。
 - **所有窗口共用**：列表存在一个 JSON 文件里，多个窗口和浏览器看到的是同一份，也可以直接手改。
 
 ## 功能截图
@@ -75,7 +76,7 @@
 
 上一条消息还在提交、输入框里已有一条指令，或输入框暂时不能输入时，快捷操作不会执行，按钮上方会说明原因。
 
-为了不误发：鼠标只是停在某一行上时，空格不会执行它；按住回车不放也只算一次。焦点离开这个输入框（比如用快捷键打开了别的面板）时菜单会收起，按键交还给那里。
+为了不误发：鼠标只是停在某一行上时，空格不会执行它；按住回车不放也只算一次。焦点离开这个输入框（比如用快捷键打开了别的面板），或移到输入框工具栏的其他控件上时，菜单会收起，按键交还给那里。
 
 ### 管理快捷操作
 
@@ -86,6 +87,8 @@
 - **模式**在「发送」和「填入」之间切换，方向键也能切。
 - 改完点 **保存** 或按 ⌘↵（Ctrl+Enter）。名称填了但内容没填时，保存会停在那一条；名称和内容都空的行保存时直接丢掉。
 - 有没保存的修改时，点 ×、取消、Esc 或点遮罩会先问一次，可以选继续编辑或放弃修改。
+- 删除一条后，列表下方会出现 **撤销**，保存前都能恢复；最多 100 条，达到上限后「添加」会停用。
+- 保存过程中名称、内容、排序和删除控件会暂时停用，避免保存请求发出后又改了内容；保存完成或失败后恢复。
 
 ## 列表文件
 
@@ -161,6 +164,14 @@ ELECTRON_RUN_AS_NODE=1 "$N" --test --test-concurrency=1 test/ui.test.mjs
 
 ## 更新记录
 
+### 1.2.0
+
+- 填入后显示已填入的条目，发送后显示已触发的条目；读取、发送和填入失败仍会在原位置说明原因。
+- 管理：删除可撤销；保存期间锁定表单，避免保存时继续编辑导致修改丢失；达到 100 条时禁止继续添加。
+- 修复：读取和保存可能交错，旧的读取结果会覆盖刚保存的列表；焦点在同一输入框的其他控件上时，菜单仍抢按键；Ctrl+Tab 等组合键被菜单吞掉。
+- 可访问性：菜单项暴露数字快捷键、完整内容提示和更准确的菜单结构；保存时对话框标记忙碌并禁用关闭按钮。
+- 后台：非 GET/POST 方法明确返回 405。
+
 ### 1.1.0
 
 - 修复：保存时可能悄悄覆盖另一个窗口刚做的修改；鼠标停在某一行上时在输入框里按空格会执行它；按住回车会连续执行；焦点离开输入框后菜单仍拦截按键。
@@ -182,11 +193,11 @@ ELECTRON_RUN_AS_NODE=1 "$N" --test --test-concurrency=1 test/ui.test.mjs
 
 ## English
 
-**Quick actions for DeepSeek Harness.** Adds a lightning button to the composer toolbar. Save the prompts and slash commands you use often, then run them in one click.
+**Quick actions for DeepSeek Harness.** Adds a lightning button to the composer toolbar. Save the prompts and slash commands you use often, then run them in one click. A successful send or insert is confirmed above the button; failures keep their reason.
 
 ![Quick actions menu](docs/images/menu-en.png)
 
-**Features:** each action is a prompt or a slash command such as `/review` (your own skills included). **Send** posts it at once; text already in the composer goes after it (joined by a space for a single slash command, so it becomes the command's argument, otherwise by a blank line), and attachments in the composer go with it. **Insert** only puts it at the caret for you to edit and send. While the menu is open, press 1–9 to run one of the first nine, or use ↑ ↓ (Home / End) and Return or Space; Escape closes it, and typing or Shift+Return closes it and goes to the editor. Space never runs a row the pointer merely rests on, a held Return runs once, and keys pressed outside this composer are left alone. **Manage quick actions…** at the bottom of the menu adds, renames, edits, switches the mode of, reorders and deletes actions; closing with unsaved changes asks first, and ⌘↵ (Ctrl+Enter elsewhere) saves.
+**Features:** each action is a prompt or a slash command such as `/review` (your own skills included). **Send** posts it at once; text already in the composer goes after it (joined by a space for a single slash command, so it becomes the command's argument, otherwise by a blank line), and attachments in the composer go with it. **Insert** only puts it at the caret for you to edit and send. While the menu is open, press 1–9 to run one of the first nine, or use ↑ ↓ (Home / End) and Return or Space; Escape closes it, and typing or Shift+Return closes it and goes to the editor. Space never runs a row the pointer merely rests on, a held Return runs once, and keys pressed outside this composer, or in its other toolbar controls, are left alone. **Manage quick actions…** at the bottom of the menu adds, renames, edits, switches the mode of, reorders and deletes actions; a deletion can be undone before saving, and the form locks while a save is in flight. Closing with unsaved changes asks first, and ⌘↵ (Ctrl+Enter elsewhere) saves.
 
 ![Manage quick actions](docs/images/manage-en.png)
 
@@ -201,6 +212,8 @@ ELECTRON_RUN_AS_NODE=1 "$N" --test --test-concurrency=1 test/ui.test.mjs
 **Privacy:** the list stays in that file on your computer. The plugin only talks to the local DeepSeek Harness Host. What an action sends reaches the model like any message you type.
 
 **Development:** `test/host.test.mjs` covers the Host route, `test/ui.test.mjs` drives the real `client.js` in headless Chrome with real key presses and clicks, and `test/shots/capture.sh` renders the screenshots. See the commands above.
+
+**1.2.0:** adds send/insert feedback, undoable deletion, a save-in-progress form lock and the 100-action limit. It also fixes stale reads overwriting a save, the menu taking keys from other composer controls, and modified Tab being swallowed. Menu items now expose their number shortcuts and full content to assistive technology.
 
 **1.1.0:** fixes content overflowing the menu and dialog, the dialog leaving short windows, × seeming to do nothing with unsaved changes (it now asks), the menu's keys not working, the caret jumping to the start of the draft, writing into a disabled composer, and a closed session's menu still taking keys. The menu and dialog now follow DeepSeek Harness's own; the default list holds generic examples.
 

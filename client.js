@@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'local-quick-actions'
     const ROUTE = 'api/local-quick-actions/actions'
+    const MAX_ACTIONS = 100
     const MAX_NAME = 40
     const MAX_TEXT = 8000
     const MAC = /Mac|iPhone|iPad/u.test(navigator.platform || navigator.userAgent)
@@ -26,6 +27,12 @@ window.__ModuleLoader__.load({
       manage: '管理快捷操作…',
       tagInsert: '填入',
       insertFailed: '没能写入输入框，请再试一次',
+      inserted: '已填入「{name}」',
+      sent: '已触发发送「{name}」',
+      deleted: '已删除「{name}」',
+      untitled: '空白快捷操作',
+      undo: '撤销',
+      limitReached: '最多 100 条快捷操作',
       dialogTitle: '管理快捷操作',
       dialogHint: '「发送」点了直接发出，输入框里已有的文字和附件会一起发；「填入」只放进输入框，改好再发。菜单里按 1–9 直接选前 9 个。',
       namePlaceholder: '名称',
@@ -69,6 +76,12 @@ window.__ModuleLoader__.load({
       manage: 'Manage quick actions…',
       tagInsert: 'Insert',
       insertFailed: 'Could not write to the composer. Try again.',
+      inserted: 'Inserted “{name}”',
+      sent: 'Send triggered for “{name}”',
+      deleted: 'Deleted “{name}”',
+      untitled: 'Empty quick action',
+      undo: 'Undo',
+      limitReached: 'At most 100 quick actions',
       dialogTitle: 'Manage quick actions',
       dialogHint: 'Send posts it at once, together with any text and attachments already in the composer. Insert only puts it in the composer for you to edit and send. In the menu, press 1–9 to pick one of the first nine.',
       namePlaceholder: 'Name',
@@ -139,6 +152,7 @@ window.__ModuleLoader__.load({
 .dsh-qa-notice{display:flex;align-items:flex-start;gap:8px;width:max-content;max-width:min(340px,calc(100vw - 24px));padding:10px 12px;border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-overlay);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);animation:dsh-qa-fade .15s ease-in-out}
 .dsh-qa-notice svg{flex:none;margin-top:3px;color:var(--dsw-alias-state-warn-primary)}
 .dsh-qa-notice[data-level=error] svg{color:var(--dsw-alias-state-error-primary)}
+.dsh-qa-notice[data-level=info] svg{color:var(--dsw-alias-state-success-primary)}
 
 .dsh-qa-modal{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:max(24px,var(--dsh-frame-overlay-top,24px)) 24px 24px;font-size:14px;line-height:22px}
 .dsh-qa-modal[data-level=top]{z-index:1001}
@@ -152,6 +166,7 @@ window.__ModuleLoader__.load({
 .dsh-qa-title{margin:0;font-size:16px;line-height:24px;font-weight:500}
 .dsh-qa-desc{margin:4px 0 0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
 .dsh-qa-close{flex:none;display:inline-grid;place-items:center;width:28px;height:28px;margin:-2px -6px 0 0;padding:0;border:none;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
+.dsh-qa-close:disabled{opacity:.4;cursor:default}
 @media (hover:hover){.dsh-qa-close:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .dsh-qa-body{flex:1 1 auto;display:flex;flex-direction:column;gap:10px;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:2px 24px 16px}
 .dsh-qa-card{flex:none;display:flex;flex-direction:column;gap:8px;padding:10px 12px 12px;border-radius:var(--dsw-radius-md);background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 55%,transparent);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2);transition:box-shadow 120ms ease,background-color 120ms ease}
@@ -162,6 +177,7 @@ window.__ModuleLoader__.load({
 .dsh-qa-input,.dsh-qa-textarea{border:.5px solid var(--dsw-alias-border-l4,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);outline:none;transition:border-color 120ms ease}
 .dsh-qa-input{flex:1 1 140px;min-width:0;height:32px;padding:0 10px;font-size:14px;line-height:22px}
 .dsh-qa-textarea{display:block;width:100%;min-height:36px;max-height:240px;padding:7px 10px;resize:none;overflow-y:auto;font-size:13px;line-height:20px}
+.dsh-qa-input:disabled,.dsh-qa-textarea:disabled{opacity:.6;cursor:default}
 .dsh-qa-textarea[data-command]{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12.5px}
 .dsh-qa-input::placeholder,.dsh-qa-textarea::placeholder{color:var(--dsw-alias-label-tertiary)}
 .dsh-qa-input:focus,.dsh-qa-textarea:focus{border-color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary))}
@@ -170,6 +186,7 @@ window.__ModuleLoader__.load({
 .dsh-qa-seg-ind{position:absolute;top:2px;left:2px;width:calc((100% - 6px) / 2);height:calc(100% - 4px);border-radius:calc(var(--dsw-radius-sm,8px) - 2px);background:var(--dsw-alias-bg-layer-1);box-shadow:var(--dsw-elevation-soft);transform:translateX(calc(var(--dsh-qa-seg-index) * (100% + 2px)));transition:transform 160ms ease;pointer-events:none}
 .dsh-qa-seg-tab{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;gap:4px;height:26px;padding:0 10px;border:0;border-radius:calc(var(--dsw-radius-sm,8px) - 2px);background:transparent;font-size:12px;line-height:18px;font-weight:500;white-space:nowrap;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:color 120ms ease}
 .dsh-qa-seg-tab[aria-checked=true]{color:var(--dsw-alias-label-primary)}
+.dsh-qa-seg-tab:disabled{opacity:.5;cursor:default}
 @media (hover:hover){.dsh-qa-seg-tab:hover{color:var(--dsw-alias-label-primary)}}
 .dsh-qa-layer .dsh-qa-seg-tab:focus-visible{outline-offset:-2px}
 .dsh-qa-tools{flex:none;display:inline-flex;align-items:center;gap:2px;margin-inline-start:auto}
@@ -185,6 +202,7 @@ window.__ModuleLoader__.load({
 .dsh-qa-empty span{max-width:400px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary);text-wrap:pretty}
 .dsh-qa-state{display:flex;align-items:center;gap:10px;padding:12px;border-radius:var(--dsw-radius-md);font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
 .dsh-qa-state[data-level=error]{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent);color:var(--dsw-alias-state-error-primary)}
+.dsh-qa-state[data-level=info]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dsh-qa-state span{flex:1;min-width:0;overflow-wrap:anywhere}
 .dsh-qa-foot{flex:none;display:flex;align-items:center;gap:8px;padding:14px 24px 20px;border-top:.5px solid var(--dsw-alias-border-l2)}
 .dsh-qa-dialog[data-size=small] .dsh-qa-foot{justify-content:flex-end;padding:8px 24px 24px;border-top:none}
@@ -209,6 +227,10 @@ window.__ModuleLoader__.load({
 
     const errorText = error => (error instanceof Error ? error.message : String(error))
     const firstLine = text => text.split('\n').find(line => line.trim() !== '')?.trim() ?? ''
+    const excerpt = (text, max = 40) => {
+      const chars = [...text]
+      return chars.length > max ? `${chars.slice(0, max).join('')}…` : text
+    }
     const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex="0"]'
 
     /**
@@ -234,6 +256,7 @@ window.__ModuleLoader__.load({
       state: { status: 'idle', actions: [], revision: undefined, path: '', error: null },
       listeners: new Set(),
       pending: undefined,
+      tail: Promise.resolve(),
       set(patch) {
         store.state = { ...store.state, ...patch }
         for (const listener of store.listeners) listener()
@@ -243,11 +266,17 @@ window.__ModuleLoader__.load({
       accept(body) {
         store.set({ status: 'ready', actions: body.actions, revision: body.revision, path: body.path ?? store.state.path, error: null })
       },
+      /** Loads and saves share one queue, so an older response cannot land after a newer save. */
+      enqueue(task) {
+        const run = store.tail.then(task, task)
+        store.tail = run.catch(() => {})
+        return run
+      },
       /** Re-read the file; concurrent calls share one request. A failure keeps the last good list. */
       load() {
         if (store.pending !== undefined) return store.pending
         if (store.state.status !== 'ready') store.set({ status: 'loading', error: null })
-        store.pending = (async () => {
+        const run = store.enqueue(async () => {
           try {
             const response = await fetch(ROUTE, { cache: 'no-store' })
             const body = await response.json().catch(() => ({}))
@@ -255,27 +284,30 @@ window.__ModuleLoader__.load({
             else store.set({ status: 'error', error: body.message ?? `HTTP ${String(response.status)}` })
           } catch (error) {
             store.set({ status: 'error', error: errorText(error) })
-          } finally {
-            store.pending = undefined
           }
-        })()
+        })
+        store.pending = run
+        const clear = () => { if (store.pending === run) store.pending = undefined }
+        run.then(clear, clear)
         return store.pending
       },
       /**
        * @param revision - the revision the edited list was based on; the Host refuses a save over a newer one.
        * @returns {ok:true} | {ok:false, conflict:true} | {ok:false, message}
        */
-      async save(actions, revision) {
-        const response = await fetch(ROUTE, {
-          method: 'POST',
-          cache: 'no-store',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ revision, actions }),
+      save(actions, revision) {
+        return store.enqueue(async () => {
+          const response = await fetch(ROUTE, {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ revision, actions }),
+          })
+          const body = await response.json().catch(() => ({}))
+          if (response.ok && Array.isArray(body.actions)) { store.accept(body); return { ok: true } }
+          if (response.status === 409 && Array.isArray(body.actions)) { store.accept(body); return { ok: false, conflict: true } }
+          return { ok: false, message: body.message ?? `HTTP ${String(response.status)}` }
         })
-        const body = await response.json().catch(() => ({}))
-        if (response.ok && Array.isArray(body.actions)) { store.accept(body); return { ok: true } }
-        if (response.status === 409 && Array.isArray(body.actions)) { store.accept(body); return { ok: false, conflict: true } }
-        return { ok: false, message: body.message ?? `HTTP ${String(response.status)}` }
       },
     }
 
@@ -289,6 +321,7 @@ window.__ModuleLoader__.load({
       down: ['M4 6l4 4 4-4'],
       trash: ['M2.8 4.5h10.4', 'M6.2 4.5V3.2c0-.4.3-.7.7-.7h2.2c.4 0 .7.3.7.7v1.3', 'M4.2 4.5l.6 8.3c0 .4.4.7.8.7h4.8c.4 0 .8-.3.8-.7l.6-8.3', 'M6.8 7v4M9.2 7v4'],
       plus: ['M8 3.5v9M3.5 8h9'],
+      check: ['M3.2 8.4 6.4 11.6 12.8 4.8'],
       close: ['M4 4l8 8M12 4l-8 8'],
       error: ['M8 13.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11Z', 'M8 5.2v3.4M8 10.8h.01'],
       warn: ['M7.1 2.9 1.9 12a1 1 0 0 0 .9 1.5h10.4a1 1 0 0 0 .9-1.5L8.9 2.9a1 1 0 0 0-1.8 0Z', 'M8 6.3v3M8 11.3h.01'],
@@ -420,14 +453,15 @@ window.__ModuleLoader__.load({
     }
 
     /** One modal: a dimmed, blurred mask over the window (below the native title strip) and a centered card. */
-    function Modal({ size, level, labelledBy, describedBy, onDismiss, onEscape, restoreFocus, onKeyDown, children }) {
+    function Modal({ size, level, labelledBy, describedBy, onDismiss, onEscape, restoreFocus, onKeyDown, busy, children }) {
       const dialogRef = useRef(null)
       useModalLayer(dialogRef, onEscape, restoreFocus)
       return createPortal(h('div', isolated({ className: 'dsh-qa-layer dsh-qa-modal', 'data-level': level, role: 'presentation' }),
         h('div', { className: 'dsh-qa-mask', 'aria-hidden': true, onClick: onDismiss }),
         h('div', {
           ref: dialogRef, className: 'dsh-qa-dialog', 'data-size': size, role: 'dialog', 'aria-modal': true,
-          'aria-labelledby': labelledBy, 'aria-describedby': describedBy, tabIndex: -1, onKeyDown,
+          'aria-labelledby': labelledBy, 'aria-describedby': describedBy, 'aria-busy': busy === true ? true : undefined,
+          tabIndex: -1, onKeyDown,
         }, children)), document.body)
     }
 
@@ -444,15 +478,16 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'dsh-qa-act', 'data-variant': 'primary', onClick: onDiscard }, t('discard'))))
     }
 
-    function ModeSwitch({ value, onChange, t }) {
+    function ModeSwitch({ value, onChange, t, disabled = false }) {
       const index = value === 'insert' ? 1 : 0
       return h('div', { className: 'dsh-qa-seg', role: 'radiogroup', 'aria-label': t('modeLabel'), style: { '--dsh-qa-seg-index': index } },
         h('span', { className: 'dsh-qa-seg-ind', 'aria-hidden': true }),
         ['send', 'insert'].map(mode => h('button', {
           key: mode, type: 'button', role: 'radio', className: 'dsh-qa-seg-tab', 'data-mode': mode,
-          'aria-checked': value === mode, tabIndex: value === mode ? 0 : -1,
+          'aria-checked': value === mode, tabIndex: value === mode ? 0 : -1, disabled,
           onClick: () => { onChange(mode) },
           onKeyDown: (event) => {
+            if (disabled) return
             if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
             event.preventDefault()
             const next = mode === 'send' ? 'insert' : 'send'
@@ -517,6 +552,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState(null)
       const [invalidKey, setInvalidKey] = useState(null)
       const [confirming, setConfirming] = useState(false)
+      const [removed, setRemoved] = useState(null)
       const [focusTick, setFocusTick] = useState(0)
       // The list the rows were filled from; a later read (another composer, a reload) must not make
       // a save of these rows look current.
@@ -545,6 +581,7 @@ window.__ModuleLoader__.load({
         setFocusTick(n => n + 1)
       }
       const edit = (change) => {
+        if (saving) return
         setTouched(true)
         setError(null)
         setRows(change)
@@ -566,11 +603,31 @@ window.__ModuleLoader__.load({
         requestFocus({ kind: 'move', key: row.key, dir: delta < 0 ? 'up' : 'down' })
       }
       const remove = (index) => {
-        if (rows[index]?.key === invalidKey) setInvalidKey(null)
+        if (saving) return
+        const row = rows[index]
+        if (row === undefined) return
+        if (row.key === invalidKey) setInvalidKey(null)
+        setRemoved({ row, index })
         edit(list => list.filter((_, i) => i !== index))
         requestFocus({ kind: 'after-remove', index })
       }
+      const undoRemove = () => {
+        if (saving || removed === null) return
+        const { row, index } = removed
+        setRemoved(null)
+        edit((list) => {
+          const next = [...list]
+          next.splice(Math.min(index, next.length), 0, row)
+          return next
+        })
+        requestFocus({ kind: 'name', key: row.key })
+      }
+      const rowLabel = row => {
+        const label = row.name.trim() || firstLine(row.text)
+        return label === '' ? t('untitled') : excerpt(label)
+      }
       const add = () => {
+        if (saving || rows.length >= MAX_ACTIONS) return
         const row = toRow({ name: '', text: '', mode: 'send' })
         edit(list => [...list, row])
         requestFocus({ kind: 'name', key: row.key })
@@ -673,17 +730,19 @@ window.__ModuleLoader__.load({
               h('input', {
                 className: 'dsh-qa-input', value: row.name, maxLength: MAX_NAME, 'data-name-for': row.key,
                 placeholder: t('namePlaceholder'), 'aria-label': t('nameLabel', { n }),
+                disabled: saving,
                 onChange: (event) => { update(row.key, { name: event.target.value }) },
               }),
-              h(ModeSwitch, { value: row.mode, t, onChange: (mode) => { update(row.key, { mode }) } }),
+              h(ModeSwitch, { value: row.mode, t, disabled: saving, onChange: (mode) => { update(row.key, { mode }) } }),
               h('div', { className: 'dsh-qa-tools' },
-                iconButton('up', t('moveUp'), index === 0, () => { move(index, -1) }, { 'data-move': 'up' }),
-                iconButton('down', t('moveDown'), index === rows.length - 1, () => { move(index, 1) }, { 'data-move': 'down' }),
-                iconButton('trash', t('remove'), false, () => { remove(index) }, { 'data-danger': '' }))),
+                iconButton('up', t('moveUp'), saving || index === 0, () => { move(index, -1) }, { 'data-move': 'up' }),
+                iconButton('down', t('moveDown'), saving || index === rows.length - 1, () => { move(index, 1) }, { 'data-move': 'down' }),
+                iconButton('trash', t('remove'), saving, () => { remove(index) }, { 'data-danger': '' }))),
             h(AutoTextarea, {
               className: 'dsh-qa-textarea', value: row.text, maxLength: MAX_TEXT, 'data-text-for': row.key,
               'data-command': /^\/\S+$/u.test(row.text.trim()) ? '' : undefined,
               placeholder: t('textPlaceholder'), 'aria-label': t('textLabel', { n }), 'aria-invalid': invalid,
+              disabled: saving,
               onChange: (event) => { update(row.key, { text: event.target.value }) },
             }))
         })
@@ -691,18 +750,26 @@ window.__ModuleLoader__.load({
 
       return h(Fragment, null,
         h(Modal, {
-          labelledBy: titleId, describedBy: descId, onDismiss: requestClose, onEscape: requestClose, restoreFocus, onKeyDown,
+          labelledBy: titleId, describedBy: descId, onDismiss: requestClose, onEscape: requestClose, restoreFocus, onKeyDown, busy: saving,
         },
         h('div', { className: 'dsh-qa-head' },
           h('div', { className: 'dsh-qa-head-text' },
             h('h2', { id: titleId, className: 'dsh-qa-title' }, t('dialogTitle')),
             h('p', { id: descId, className: 'dsh-qa-desc' }, t('dialogHint'))),
-          h('button', { type: 'button', className: 'dsh-qa-close', 'aria-label': t('close'), title: t('close'), onClick: requestClose }, h(Glyph, { name: 'close' }))),
+           h('button', { type: 'button', className: 'dsh-qa-close', 'aria-label': t('close'), title: t('close'), disabled: saving, onClick: requestClose }, h(Glyph, { name: 'close' }))),
         h('div', { ref: bodyRef, className: 'dsh-qa-body' },
           loadError,
           content,
-          (ready || rows.length > 0) && h('button', { type: 'button', className: 'dsh-qa-add', disabled: saving, onClick: add },
-            h(Glyph, { name: 'plus' }), t('add'))),
+          removed !== null && h('div', { className: 'dsh-qa-state', 'data-level': 'info', role: 'status' },
+            h('span', null, t('deleted', { name: rowLabel(removed.row) })),
+            h('button', {
+              type: 'button', className: 'dsh-qa-act', 'data-variant': 'small', 'data-undo': '',
+              disabled: saving, onClick: undoRemove,
+            }, t('undo'))),
+          (ready || rows.length > 0) && h('button', {
+            type: 'button', className: 'dsh-qa-add', disabled: saving || rows.length >= MAX_ACTIONS,
+            title: rows.length >= MAX_ACTIONS ? t('limitReached') : undefined, onClick: add,
+          }, h(Glyph, { name: 'plus' }), t('add'))),
         h('div', { className: 'dsh-qa-foot' },
           error !== null
             ? h('span', { className: 'dsh-qa-foot-note', 'data-level': 'error', role: 'alert', title: error }, error)
@@ -810,7 +877,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (notice === null) return undefined
-        const timer = setTimeout(() => { setNotice(null) }, 5000)
+        const timer = setTimeout(() => { setNotice(null) }, notice.level === 'info' ? 3000 : 5000)
         const onPointer = (event) => { if (!noticeRef.current?.contains(event.target)) setNotice(null) }
         document.addEventListener('pointerdown', onPointer, true)
         return () => { clearTimeout(timer); document.removeEventListener('pointerdown', onPointer, true) }
@@ -837,11 +904,18 @@ window.__ModuleLoader__.load({
           return
         }
         const text = action.text
+        const label = excerpt(action.name.trim() || firstLine(text))
         // Nothing typed yet (attachments alone keep the draft "empty" for text): the action is the draft.
         const replace = draftEmpty
         if (action.mode === 'insert') {
-          if (replace) inputActions.setDraft(text)
-          else if (!inputActions.insertText(text, inputActions.captureInsertion())) setNotice({ level: 'error', text: t('insertFailed') })
+          if (replace) {
+            inputActions.setDraft(text)
+          } else if (!inputActions.insertText(text, inputActions.captureInsertion())) {
+            setNotice({ level: 'error', text: t('insertFailed') })
+            focusEditor()
+            return
+          }
+          setNotice({ level: 'info', icon: 'insert', text: t('inserted', { name: label }) })
           focusEditor()
           return
         }
@@ -859,6 +933,7 @@ window.__ModuleLoader__.load({
         }
         // Attachments already in the composer go with the message, as with the send button.
         inputActions.submit()
+        setNotice({ level: 'info', icon: 'send', text: t('sent', { name: label }) })
         focusEditor()
       }
 
@@ -872,11 +947,12 @@ window.__ModuleLoader__.load({
         else if (actions[index] !== undefined) run(actions[index])
       }
 
-      /** Whether `node` is in this composer, its button or its menu: where the menu's keys belong. */
+      /** Whether `node` is in this composer's editor, its button or its menu: where the menu's keys belong. */
       const ownsFocus = (node) => {
         if (!(node instanceof Node) || node === document.body) return true
+        const editor = buttonRef.current?.closest('[data-composer-card]')?.querySelector('[data-composer-input]')
         return menuRef.current?.contains(node) === true || buttonRef.current?.contains(node) === true
-          || buttonRef.current?.closest('[data-composer-card]')?.contains(node) === true
+          || (editor instanceof Node && editor.contains(node))
       }
 
       // The open menu reads keys on window capture, before the editor and the host's shortcuts,
@@ -888,8 +964,12 @@ window.__ModuleLoader__.load({
         if (!ownsFocus(document.activeElement)) { setMenuOpen(false); return }
         const handled = () => { event.preventDefault(); event.stopPropagation() }
         const plain = !event.metaKey && !event.ctrlKey && !event.altKey
-        if (event.key === 'Escape') { handled(); closeMenu(true); return }
-        if (event.key === 'Tab') { handled(); closeMenu(true); return }
+        if (event.key === 'Escape' && plain && !event.shiftKey) { handled(); closeMenu(true); return }
+        if (event.key === 'Tab') {
+          if (plain) { handled(); closeMenu(true) }
+          else setMenuOpen(false)
+          return
+        }
         if (!plain) return
         const byKey = (next) => { activeSource.current = 'key'; setActive(next) }
         if (event.key === 'ArrowDown') { handled(); byKey(i => (i < 0 ? 0 : (i + 1) % rowCount)); return }
@@ -981,7 +1061,7 @@ window.__ModuleLoader__.load({
         'aria-activedescendant': active >= 0 ? rowId(active) : undefined, onMouseDown: keepFocus,
       },
       h('div', { className: 'dsh-qa-menu-head', role: 'presentation' }, t('menuTitle')),
-      h('div', { className: 'dsh-qa-menu-list', role: 'group' },
+      h('div', { className: 'dsh-qa-menu-list', role: 'presentation' },
         status,
         actions.map((action, index) => {
           const named = action.name !== ''
@@ -989,7 +1069,10 @@ window.__ModuleLoader__.load({
           const line = firstLine(action.text)
           // A name that already says the whole content needs no second line.
           const detail = named && line !== action.name ? line : ''
-          return h('button', { key: action.id, ...rowProps(index, () => { run(action) }, !usable) },
+          return h('button', {
+            key: action.id, ...rowProps(index, () => { run(action) }, !usable),
+            title: excerpt(action.text, 500), 'aria-keyshortcuts': index < 9 ? String(index + 1) : undefined,
+          },
             h('span', { className: 'dsh-qa-item-icon' }, h(Glyph, { name: action.mode === 'insert' ? 'insert' : 'send' })),
             h('span', { className: 'dsh-qa-item-name', 'data-solo': detail === '' ? '' : undefined }, name),
             detail !== '' ? h('span', { className: 'dsh-qa-item-detail', 'data-command': detail.startsWith('/') ? '' : undefined }, detail) : null,
@@ -1040,8 +1123,12 @@ window.__ModuleLoader__.load({
           h('span', null, t('label')),
           h('small', null, t('tooltipHint'))),
         menu,
-        notice !== null && h(Popover, { anchor: buttonRef, nodeRef: noticeRef, className: 'dsh-qa-notice', 'data-level': notice.level, role: 'alert' },
-          h(Glyph, { name: notice.level === 'error' ? 'error' : 'warn' }), h('span', null, notice.text)),
+        notice !== null && h(Popover, {
+          anchor: buttonRef, nodeRef: noticeRef, className: 'dsh-qa-notice', 'data-level': notice.level,
+          role: notice.level === 'info' ? 'status' : 'alert',
+        },
+        h(Glyph, { name: notice.icon ?? (notice.level === 'error' ? 'error' : notice.level === 'warn' ? 'warn' : 'check') }),
+        h('span', null, notice.text)),
         manageOpen && h(ManageDialog, { t, onClose: closeManage, restoreFocus: focusEditor }))
     }
 

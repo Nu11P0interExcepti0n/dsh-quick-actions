@@ -101,8 +101,8 @@ const calls = () => evaluate('JSON.stringify(window.__calls)').then(JSON.parse)
 const activeRow = () => evaluate(`document.querySelector('.dsh-qa-item[data-active]')?.textContent ?? null`)
 const focused = () => evaluate(`(() => { const a = document.activeElement; return a?.id || a?.className || a?.tagName })()`)
 
-async function open(scenario = 'manage') {
-  await send('Page.navigate', { url: `file://${work}/harness.html?s=${scenario}&lang=zh` })
+async function open(scenario = 'manage', theme) {
+  await send('Page.navigate', { url: `file://${work}/harness.html?s=${scenario}&lang=zh${theme === undefined ? '' : `&theme=${theme}`}` })
   await until(exists('.dsh-qa-btn'), 'the button')
 }
 
@@ -174,6 +174,9 @@ test('the menu opens from the button and every row fits inside it', { skip }, as
   })()`)
   assert.deepEqual(overflow, [])
   assert.equal(await activeRow(), null, 'opened with the pointer, no row is highlighted yet')
+  assert.equal(await evaluate(`document.querySelector('.dsh-qa-item').getAttribute('aria-keyshortcuts')`), '1')
+  assert.equal(await evaluate(`document.querySelector('.dsh-qa-menu-list').getAttribute('role')`), 'presentation')
+  assert.match(await evaluate(`document.querySelector('.dsh-qa-item').getAttribute('title')`), /继续/)
 })
 
 test('arrow keys move the highlight, Return runs it, and focus stays in the editor', { skip }, async () => {
@@ -195,6 +198,8 @@ test('arrow keys move the highlight, Return runs it, and focus stays in the edit
   const log = await calls()
   assert.deepEqual(log.at(-1), ['submit', '继续\n\n只处理 live 仓库'], 'the typed text goes after the action')
   assert.equal(await focused(), 'editor')
+  await until(exists('.dsh-qa-notice[data-level=info]'), 'the send feedback')
+  assert.match(await evaluate(`document.querySelector('.dsh-qa-notice').textContent`), /已触发发送「继续」/)
 })
 
 test('number keys pick a row; an Insert action only fills the composer', { skip }, async () => {
@@ -209,6 +214,8 @@ test('number keys pick a row; an Insert action only fills the composer', { skip 
   assert.match(log.at(-1)[1], /补单测|单元测试/)
   assert.ok(!log.some(c => c[0] === 'submit'), 'Insert never submits')
   assert.match(await evaluate(`document.getElementById('editor').textContent`), /单元测试/)
+  await until(exists('.dsh-qa-notice[data-level=info]'), 'the insert feedback')
+  assert.match(await evaluate(`document.querySelector('.dsh-qa-notice').textContent`), /已填入「补单测」/)
 })
 
 test('Escape and an outside click close the menu without running anything', { skip }, async () => {
@@ -288,6 +295,31 @@ test('keys pressed while focus is outside this composer are left alone', { skip 
   await press('1')
   assert.deepEqual(await calls(), [])
   assert.equal(await evaluate(`document.getElementById('other').value`), '1', 'the other field got the key')
+})
+
+test('keys pressed in another control of the same composer are left alone', { skip }, async () => {
+  await fresh()
+  await click('#editor')
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  await evaluate(`document.getElementById('perm').focus()`)
+  await until(`!document.querySelector('.dsh-qa-menu')`, 'focus in the toolbar closes the menu')
+  await press('1')
+  assert.deepEqual(await calls(), [])
+})
+
+test('a save waits for an older read, so the stale response cannot overwrite it', { skip }, async () => {
+  await fresh()
+  await sleep(100)
+  await evaluate(`window.__delayNextLoad(500)`)
+  await openManage()
+  await click('.dsh-qa-input')
+  await typeText('!')
+  await click('.dsh-qa-foot .dsh-qa-act[data-variant=primary]')
+  await until(`!document.querySelector('.dsh-qa-dialog')`, 'the queued save finishes')
+  await click('.dsh-qa-btn')
+  await until(exists('.dsh-qa-menu'))
+  assert.equal(await evaluate(`document.querySelector('.dsh-qa-item-name')?.textContent ?? null`), '继续!')
 })
 
 test('a save over a list changed elsewhere is refused once, then replaces it', { skip }, async () => {
@@ -379,6 +411,71 @@ test('saving with a name but no content points at the empty field', { skip }, as
   assert.match(await evaluate(`document.querySelector('.dsh-qa-foot-note').textContent`), /还没填内容/)
   assert.equal(await evaluate(`document.activeElement.classList.contains('dsh-qa-textarea')`), true, 'focus moves to the empty content')
   assert.ok(await evaluate(exists('.dsh-qa-dialog')), 'nothing was saved')
+})
+
+test('delete can be undone before saving', { skip }, async () => {
+  await fresh()
+  await openManage()
+  await click('.dsh-qa-card [data-danger]')
+  await until(`document.querySelectorAll('.dsh-qa-card').length === 3`, 'the row is removed')
+  await until(exists('.dsh-qa-state[data-level=info]'), 'the undo notice')
+  assert.match(await evaluate(`document.querySelector('.dsh-qa-state[data-level=info]').textContent`), /已删除「继续」/)
+  await click('.dsh-qa-state[data-level=info] [data-undo]')
+  await until(`document.querySelectorAll('.dsh-qa-card').length === 4`, 'the row is restored')
+  assert.equal(await evaluate(`document.querySelector('.dsh-qa-input').value`), '继续')
+  assert.equal(await evaluate(`document.querySelector('.dsh-qa-foot .dsh-qa-act[data-variant=primary]').disabled`), true, 'the restored list is unchanged')
+})
+
+test('saving disables the form until the save settles', { skip }, async () => {
+  await fresh()
+  await openManage()
+  await click('.dsh-qa-input')
+  await typeText('!')
+  await evaluate(`window.__delayNextSave(700)`)
+  await click('.dsh-qa-foot .dsh-qa-act[data-variant=primary]')
+  await until(`document.querySelector('.dsh-qa-dialog')?.getAttribute('aria-busy') === 'true'`, 'the dialog is busy')
+  assert.equal(await evaluate(`document.querySelector('.dsh-qa-input').disabled`), true)
+  assert.equal(await evaluate(`document.querySelector('.dsh-qa-textarea').disabled`), true)
+  assert.equal(await evaluate(`document.querySelector('.dsh-qa-seg-tab').disabled`), true)
+  assert.equal(await evaluate(`document.querySelector('.dsh-qa-add').disabled`), true)
+  assert.equal(await evaluate(`document.querySelector('.dsh-qa-close').disabled`), true)
+  await click('.dsh-qa-input')
+  await typeText('x')
+  assert.equal(await evaluate(`document.querySelector('.dsh-qa-input').value`), '继续!', 'no edit lands while saving')
+  await until(`!document.querySelector('.dsh-qa-dialog')`, 'the delayed save finishes')
+})
+
+test('the add button stops at 100 actions', { skip }, async () => {
+  await open('many')
+  await openManage()
+  await until(`document.querySelectorAll('.dsh-qa-card').length === 100`, 'all 100 rows')
+  assert.equal(await evaluate(`document.querySelector('.dsh-qa-add').disabled`), true)
+  assert.match(await evaluate(`document.querySelector('.dsh-qa-add').title`), /最多 100 条/)
+})
+
+test('the success feedback uses the active theme colour', { skip }, async () => {
+  const feedback = async (theme) => {
+    await open('plain', theme)
+    await click('#editor')
+    await click('.dsh-qa-btn')
+    await until(exists('.dsh-qa-menu'))
+    await press('1')
+    await until(exists('.dsh-qa-notice[data-level=info]'), `${theme} feedback`)
+    return evaluate(`(() => {
+      const notice = document.querySelector('.dsh-qa-notice')
+      const probe = document.createElement('span')
+      probe.style.color = 'var(--dsw-alias-state-success-primary)'
+      document.body.append(probe)
+      const token = getComputedStyle(probe).color
+      probe.remove()
+      return { color: getComputedStyle(notice.querySelector('svg')).color, token, background: getComputedStyle(notice).backgroundColor }
+    })()`)
+  }
+  const light = await feedback('light')
+  const dark = await feedback('dark')
+  assert.equal(light.color, light.token, 'the light feedback uses the success token')
+  assert.equal(dark.color, dark.token, 'the dark feedback uses the success token')
+  assert.notEqual(light.background, dark.background, 'the surrounding notice follows the active theme')
 })
 
 test('the dialog fits a short, narrow window and its footer stays reachable', { skip }, async () => {
